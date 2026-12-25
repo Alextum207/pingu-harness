@@ -6,11 +6,13 @@ LLM-Judge: Faithfulness 1–4 (jede Aussage durch zitierte Auszüge gedeckt), be
 """
 import datetime as dt
 import json
+import os
 import re
 import sys
 import time
 from pathlib import Path
 
+os.environ["RUN_KIND"] = "eval"   # Spans dieses Laufs zählen nicht zum Betrieb
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from pydantic import BaseModel, Field  # noqa: E402

@@ -41,12 +41,27 @@ def betroffen(geaendert: list[str]) -> list[str]:
     return [s for s, pfade in SUITES.items() if any(p == q or p.startswith(q + "/") for p in code for q in pfade)]
 
 
-def geaenderte() -> list[str]:
+def _git(*args: str, check: bool = True) -> str:
+    lauf = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, check=check, timeout=30)
+    return lauf.stdout.decode("utf-8", "replace")
+
+
+def vergleichsbasis(merker: Path) -> str:
+    """Für den Hook, damit auch Committetes zählt: letzter grüner Stand, sonst Abzweig von main."""
+    sha = merker.read_text(errors="replace").strip() if merker.exists() else ""
+    if sha and _git("rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}", check=False):
+        return sha
+    for zweig in ("main", "origin/main"):
+        if sha := _git("merge-base", "HEAD", zweig, check=False).strip():
+            return sha
+    return "HEAD"
+
+
+def geaenderte(basis: str = "HEAD") -> list[str]:
     # -z: sonst setzt git Pfade mit Umlauten in Anführungszeichen; --no-renames: auch der alte Pfad zählt
     pfade = []
-    for args in (["diff", "--name-only", "--no-renames", "-z", "HEAD"], ["ls-files", "--others", "--exclude-standard", "-z"]):
-        aus = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, check=True, timeout=30).stdout
-        pfade += aus.decode("utf-8", "replace").split("\0")
+    for args in (["diff", "--name-only", "--no-renames", "-z", basis], ["ls-files", "--others", "--exclude-standard", "-z"]):
+        pfade += _git(*args).split("\0")
     return [p for p in pfade if p]
 
 
@@ -123,7 +138,11 @@ def hook_lauf() -> int:
     try:
         eingabe = dict(json.load(sys.stdin.buffer))  # Bytes: das JSON ist UTF-8, die Konsole cp1252
         with contextlib.redirect_stdout(sys.stderr):  # stdout gehört dem Hook-JSON
-            fehler = laufen(betroffen(geaenderte()))
+            merker = ROOT / _git("rev-parse", "--git-path", "run_checks_gruen").strip()  # je Worktree
+            stand = _git("rev-parse", "HEAD").strip()  # vor den Tests gelesen
+            fehler = laufen(betroffen(geaenderte(vergleichsbasis(merker))))
+            if not fehler:
+                merker.write_text(stand)
     except Exception:  # ein Absturz wäre Exit 1, und das winkt Claude Code durch
         fehler = [("run_checks.py", traceback.format_exc())]
     code, aus, err = hook(eingabe, fehler)

@@ -1,8 +1,12 @@
 """Selbsttest der Suite-Auswahl: python tools/test_run_checks.py"""
+import io
 import json
+import os
 import subprocess
 import sys
+import tempfile
 import time
+from pathlib import Path
 
 import run_checks
 from run_checks import SUITES, betroffen, hook
@@ -34,4 +38,49 @@ aufrufe = []
 run_checks._lauf = lambda befehl, ordner, timeout=0: aufrufe.append((befehl[1], timeout)) or "kaputt"
 assert run_checks.laufen(["company-brain"]) == [("company-brain", "kaputt")]
 assert aufrufe == [("sync", run_checks.SYNC_TIMEOUT)]
+
+# --hook sieht auch Committetes: verglichen wird mit dem letzten grünen Stand (Wegwerf-Repo)
+os.environ |= {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+
+
+def git(*args):
+    return subprocess.run(["git", *args], cwd=run_checks.ROOT, capture_output=True, check=True, text=True).stdout.strip()
+
+
+def commit(pfad):
+    datei = run_checks.ROOT / pfad
+    datei.parent.mkdir(exist_ok=True)
+    with datei.open("a") as f:
+        f.write("x\n")
+    git("add", "-A")
+    git("commit", "-qm", pfad)
+
+
+def stop(rot=False):
+    """Ein Hook-Lauf; liefert die Suites, die er getestet hätte."""
+    gesehen = []
+    run_checks.laufen = lambda suites: gesehen.extend(suites) or ([("company-brain", "rot")] if rot else [])
+    sys.stdin = io.TextIOWrapper(io.BytesIO(b"{}"))
+    assert run_checks.hook_lauf() == (2 if rot else 0)
+    return gesehen
+
+
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+    run_checks.ROOT = Path(tmp)
+    git("init", "-q", "-b", "main")
+    commit("company-brain/ingest.py")
+    git("switch", "-qc", "zweig")
+    commit("company-brain/ingest.py")
+    assert stop(rot=True) == ["company-brain"]  # ohne Merker: Abzweig von main
+    assert stop(rot=True) == ["company-brain"]  # ein roter Lauf merkt sich nichts
+    assert stop() == ["company-brain"]
+    commit("README.md")
+    assert stop() == []  # nur Markdown seit dem letzten grünen Lauf
+    commit("company-brain/ingest.py")
+    assert stop() == ["company-brain"]
+    merker = run_checks.ROOT / git("rev-parse", "--git-path", "run_checks_gruen")
+    assert merker.read_text() == git("rev-parse", "HEAD")
+    merker.write_text("0" * 40)  # unbekannter SHA: wieder ab dem Abzweig
+    assert stop() == ["company-brain"]
 print("ok")

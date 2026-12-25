@@ -14,7 +14,8 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-TIMEOUT = 300  # Sekunden je Datei
+TIMEOUT = 300  # Sekunden je Testdatei
+SYNC_TIMEOUT = 1200  # Sekunden je Suite für die Installation (kalt: docling/torch dauert Minuten)
 
 # Projektordner -> Pfade, deren Änderung die Suite auslöst (Ordner; erp.py, weil der Mail-Test es importiert)
 SUITES: dict[str, list[str]] = {
@@ -42,7 +43,7 @@ def geaenderte() -> list[str]:
     return [p for p in pfade if p]
 
 
-def _lauf(befehl: list[str], ordner: Path) -> str | None:
+def _lauf(befehl: list[str], ordner: Path, timeout: int = TIMEOUT) -> str | None:
     """None bei Erfolg, sonst die letzten 40 Ausgabezeilen."""
     env = {k: v for k, v in os.environ.items() if k not in ("SSL_CERT_FILE", "VIRTUAL_ENV")}
     env |= {"UV_LINK_MODE": "copy", "PYTHONIOENCODING": "utf-8"}
@@ -53,10 +54,10 @@ def _lauf(befehl: list[str], ordner: Path) -> str | None:
             p = subprocess.Popen(befehl, cwd=ordner, env=env, stdin=subprocess.DEVNULL, stdout=log,
                                  stderr=subprocess.STDOUT, start_new_session=True)
             try:
-                if p.wait(TIMEOUT) != 0:
+                if p.wait(timeout) != 0:
                     grund = f"Exit {p.returncode}"
             except subprocess.TimeoutExpired:
-                grund = f"Timeout nach {TIMEOUT} s"
+                grund = f"Timeout nach {timeout} s"
                 # uv startet Python als Kindprozess: den ganzen Baum beenden
                 if os.name == "nt":
                     subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
@@ -80,10 +81,15 @@ def laufen(suites: list[str]) -> list[tuple[str, str]]:
         laeufe = [[t.name] for t in sorted(ordner.glob("test_*.py"))]
         if not laeufe:
             fehler.append((suite, "keine test_*.py gefunden"))
-        for args in laeufe + ZUSATZ.get(suite, []):
-            aus = _lauf(["uv", "run", "--frozen", "--system-certs", "python", *args], ordner)
-            if aus is not None:
-                fehler.append((suite, aus))
+        # Installation vorab mit eigenem Limit, damit sie nicht in die Zeit der ersten Testdatei fällt
+        sync = _lauf(["uv", "sync", "--frozen", "--inexact", "--system-certs"], ordner, SYNC_TIMEOUT)
+        if sync is not None:
+            fehler.append((suite, sync))
+        else:
+            for args in laeufe + ZUSATZ.get(suite, []):
+                aus = _lauf(["uv", "run", "--frozen", "--system-certs", "python", *args], ordner)
+                if aus is not None:
+                    fehler.append((suite, aus))
         print(f"{'FEHLER' if len(fehler) > vorher else 'ok'}  {suite}  ({time.monotonic() - start:.1f} s)", flush=True)
     return fehler
 

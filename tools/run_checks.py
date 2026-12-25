@@ -3,19 +3,26 @@
 python tools/run_checks.py               nur Suites mit Änderungen gegenüber HEAD
 python tools/run_checks.py --alle        alle Suites
 python tools/run_checks.py --nur <suite> eine Suite
+python tools/run_checks.py --hook        Stop-Hook für Claude Code (.claude/settings.json), Hook-JSON auf stdin
 """
 import argparse
+import contextlib
+import json
 import os
 import signal
 import subprocess
 import sys
 import tempfile
 import time
+import traceback
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TIMEOUT = 300  # Sekunden je Testdatei
 SYNC_TIMEOUT = 1200  # Sekunden je Suite für die Installation (kalt: docling/torch dauert Minuten)
+# Gesamtlimit im Hook: ein Hook, der in seinen Timeout läuft (600 s, settings.json), blockiert nicht
+HOOK_FRIST = 540
+FRIST = float("inf")  # time.monotonic()-Zeitpunkt, nur im Hook-Modus gesetzt
 
 # Projektordner -> Pfade, deren Änderung die Suite auslöst (Ordner; erp.py, weil der Mail-Test es importiert)
 SUITES: dict[str, list[str]] = {
@@ -38,13 +45,17 @@ def geaenderte() -> list[str]:
     # -z: sonst setzt git Pfade mit Umlauten in Anführungszeichen; --no-renames: auch der alte Pfad zählt
     pfade = []
     for args in (["diff", "--name-only", "--no-renames", "-z", "HEAD"], ["ls-files", "--others", "--exclude-standard", "-z"]):
-        aus = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, check=True).stdout
+        aus = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, check=True, timeout=30).stdout
         pfade += aus.decode("utf-8", "replace").split("\0")
     return [p for p in pfade if p]
 
 
 def _lauf(befehl: list[str], ordner: Path, timeout: int = TIMEOUT) -> str | None:
     """None bei Erfolg, sonst die letzten 40 Ausgabezeilen."""
+    rest = FRIST - time.monotonic()
+    if rest <= 0:
+        return f"{' '.join(befehl)}: nicht gestartet, Gesamtfrist {HOOK_FRIST} s abgelaufen"
+    timeout = min(timeout, rest)
     env = {k: v for k, v in os.environ.items() if k not in ("SSL_CERT_FILE", "VIRTUAL_ENV")}
     env |= {"UV_LINK_MODE": "copy", "PYTHONIOENCODING": "utf-8"}
     # Ausgabe in eine Datei statt Pipe: ein hängender Enkelprozess kann den Timeout so nicht blockieren
@@ -57,7 +68,7 @@ def _lauf(befehl: list[str], ordner: Path, timeout: int = TIMEOUT) -> str | None
                 if p.wait(timeout) != 0:
                     grund = f"Exit {p.returncode}"
             except subprocess.TimeoutExpired:
-                grund = f"Timeout nach {timeout} s"
+                grund = f"Timeout nach {timeout:.0f} s"
                 # uv startet Python als Kindprozess: den ganzen Baum beenden
                 if os.name == "nt":
                     subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
@@ -94,13 +105,46 @@ def laufen(suites: list[str]) -> list[tuple[str, str]]:
     return fehler
 
 
+def hook(eingabe: dict, fehler: list[tuple[str, str]]) -> tuple[int, str, str]:
+    """(Exit-Code, stdout, stderr) für den Stop-Hook: einmal blockieren, danach nur noch warnen."""
+    if not fehler:
+        return 0, "", ""
+    if not eingabe.get("stop_hook_active"):
+        text = "\n\n".join(f"--- {suite} ---\n{aus}" for suite, aus in fehler)
+        return 2, "", f"Noch nicht fertig, die Selbsttests sind rot. Ursache beheben.\n{text}"
+    kurz = "; ".join(f"{suite}: {aus.strip().splitlines()[-1] if aus.strip() else 'rot'}" for suite, aus in fehler)
+    return 0, json.dumps({"systemMessage": f"WARNUNG: Selbsttests weiter rot. {kurz}"}), ""
+
+
+def hook_lauf() -> int:
+    global FRIST
+    FRIST = time.monotonic() + HOOK_FRIST
+    eingabe = {"stop_hook_active": True}  # unlesbare Eingabe: nur warnen, sonst droht eine Endlosschleife
+    try:
+        eingabe = dict(json.load(sys.stdin.buffer))  # Bytes: das JSON ist UTF-8, die Konsole cp1252
+        with contextlib.redirect_stdout(sys.stderr):  # stdout gehört dem Hook-JSON
+            fehler = laufen(betroffen(geaenderte()))
+    except Exception:  # ein Absturz wäre Exit 1, und das winkt Claude Code durch
+        fehler = [("run_checks.py", traceback.format_exc())]
+    code, aus, err = hook(eingabe, fehler)
+    if aus:
+        print(aus)
+    if err:
+        print(err, file=sys.stderr)
+    return code
+
+
 def main() -> int:
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # Windows-Konsole: cp1252
+    for strom in (sys.stdout, sys.stderr):
+        strom.reconfigure(encoding="utf-8", errors="replace")  # Windows-Konsole: cp1252
     ap = argparse.ArgumentParser(description="Selbsttests ohne Model-Calls")
     wahl = ap.add_mutually_exclusive_group()
     wahl.add_argument("--alle", action="store_true", help="alle Suites")
     wahl.add_argument("--nur", choices=list(SUITES), help="eine Suite")
+    wahl.add_argument("--hook", action="store_true", help="Stop-Hook von Claude Code")
     args = ap.parse_args()
+    if args.hook:
+        return hook_lauf()
     suites = list(SUITES) if args.alle else [args.nur] if args.nur else betroffen(geaenderte())
     if not suites:
         print("keine Suite betroffen")

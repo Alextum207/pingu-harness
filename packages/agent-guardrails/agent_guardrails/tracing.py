@@ -176,7 +176,7 @@ class TracingMiddleware(AgentMiddleware):
                     status = "error" if msg.status == "error" else "ok"
             span.set_attributes({"tool.status": status, "latency.ms": round((time.perf_counter() - t0) * 1000)})
             if status != "ok" and error_type:
-                span.set_attribute("error.type", str(error_type))
+                span.set_attribute("error.type", self.policy.mask(str(error_type))[:100])
             span.set_status(Status(StatusCode.OK) if status == "ok" else Status(StatusCode.ERROR, status))
             return result
 

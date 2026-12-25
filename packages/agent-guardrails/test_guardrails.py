@@ -274,11 +274,17 @@ def erp_kaputt(nr: str) -> dict:
     raise TimeoutError("weg")
 
 
+@tool
+def erp_leck(nr: str) -> dict:
+    """Fehlerart mit Klartext-Adresse und Überlänge."""
+    return {"status": "error", "error_type": "max.mueller@acme.de " + "a" * 200}
+
+
 def spans_von(script, price={"input": 1, "output": 2}, model_cls=Fake):
     exporter.clear()
     mw = TracingMiddleware("test-agent", price, P)
     mw.tracer = tracer
-    a = create_agent(model=model_cls(messages=iter(script)), tools=[erp_suchen, erp_kaputt], middleware=[mw])
+    a = create_agent(model=model_cls(messages=iter(script)), tools=[erp_suchen, erp_kaputt, erp_leck], middleware=[mw])
     try:
         with run_span(tracer, "test-agent", "case-1"):
             a.invoke({"messages": [("user", "x")]})
@@ -309,6 +315,8 @@ assert "cost.usd" not in spans_von([AIMessage("x", usage_metadata=usage)], price
 assert "cost.usd" not in spans_von([AIMessage("x")])["chat"]                                        # kein Verbrauch
 os.environ.pop("RUN_KIND")
 
+art = spans_von([tc("erp_leck", 1), AIMessage(content="ok")])["execute_tool"]["error.type"]
+assert art == ("m***@acme.de " + "a" * 200)[:100], art              # maskiert und gekappt, wie tool.args
 s = spans_von([tc("erp_kaputt", 1)])
 assert s["execute_tool"]["error.type"] == "TimeoutError" and s["invoke_agent"]["error.type"] == "TimeoutError", s
 

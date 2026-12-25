@@ -1,4 +1,7 @@
 """Selbsttest ohne Model-Calls: uv run python test_ingest.py"""
+import os
+import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -90,5 +93,98 @@ with tempfile.TemporaryDirectory() as tmp:
     assert len(s["fehler"]) == 1 and s["gelöscht"] == 0 and s["neu"] == 0, s
     assert "human:b3" in p.read_text(encoding="utf-8")
     assert "Regel" in (brain / "index.md").read_text(encoding="utf-8")
+
+def scheitert(typ, *args, **kwargs):
+    try:
+        ingest(*args, convert=fake, **kwargs)
+    except typ:
+        return
+    raise AssertionError(f"{typ.__name__} erwartet")
+
+
+# Löschschutz: fehlende, leere oder halb verschwundene Quelle darf das Brain nicht leeren
+with tempfile.TemporaryDirectory() as tmp:
+    src, brain = Path(tmp, "src"), Path(tmp, "brain")
+    src.mkdir()
+    for n in "abc":
+        (src / f"{n}.txt").write_text(f"# {n}", encoding="utf-8")
+    assert ingest(src, "y", brain, convert=fake)["neu"] == 3
+    ctx = brain / "context/y"
+    stand = lambda: {p.name: p.read_bytes() for p in brain.rglob("*") if p.is_file()}
+    vorher = stand()
+
+    weg = Path(tmp, "nicht-verbunden")
+    scheitert(FileNotFoundError, weg, "y", brain)
+    scheitert(FileNotFoundError, weg, "y", brain, max_loeschanteil=1.0)
+    assert stand() == vorher
+    leer = Path(tmp, "leer")
+    leer.mkdir()
+    scheitert(RuntimeError, leer, "y", brain)
+    scheitert(RuntimeError, leer, "y", brain, max_loeschanteil=1.0)
+    assert stand() == vorher
+
+    (src / "a.txt").unlink()
+    s = ingest(src, "y", brain, convert=fake)
+    assert s["gelöscht"] == 1 and sorted(p.name for p in ctx.iterdir()) == ["b.txt.md", "c.txt.md"], s
+
+    (src / "a.txt").write_text("# a", encoding="utf-8")
+    ingest(src, "y", brain, convert=fake)
+    (src / "a.txt").unlink()
+    (src / "b.txt").unlink()
+    (src / "c.txt").write_text("# c geändert", encoding="utf-8")
+    (src / "d.txt").write_text("# neu", encoding="utf-8")
+    vorher = stand()
+    scheitert(RuntimeError, src, "y", brain)
+    assert stand() == vorher, "abgebrochener Lauf ändert nichts"
+
+    cli = [sys.executable, str(Path(__file__).parent / "ingest.py"), str(src), "y", str(brain)]
+    r = subprocess.run(cli, capture_output=True, text=True, encoding="utf-8")
+    assert r.returncode != 0 and "--loeschen-erlaubt" in r.stderr and "Traceback" not in r.stderr, r.stderr
+    assert stand() == vorher
+
+    s = ingest(src, "y", brain, convert=fake, max_loeschanteil=1.0)
+    assert s["gelöscht"] == 2 and sorted(p.name for p in ctx.iterdir()) == ["c.txt.md", "d.txt.md"], s
+
+    (src / "c.txt").unlink()
+    (src / "d.txt").unlink()
+    (src / "e.txt").write_text("", encoding="utf-8")  # leere Datei: markitdown ohne Docling
+    r = subprocess.run(cli + ["--loeschen-erlaubt"], capture_output=True, text=True, encoding="utf-8")
+    assert r.returncode == 0 and [p.name for p in ctx.iterdir()] == ["e.txt.md"], r.stderr
+
+# Unlesbarer Unterordner bricht ab, gesperrte Datei landet in `fehler`; in beiden Fällen geht nichts verloren
+with tempfile.TemporaryDirectory() as tmp:
+    src, brain = Path(tmp, "src"), Path(tmp, "brain")
+    (src / "gesperrt").mkdir(parents=True)
+    for n in ("a.txt", "b.txt", "c.txt", "gesperrt/d.txt"):
+        (src / n).write_text("# alt", encoding="utf-8")
+    assert ingest(src, "z", brain, convert=fake)["neu"] == 4
+    stand = lambda: {p.as_posix(): p.read_bytes() for p in brain.rglob("*") if p.is_file()}
+    vorher = stand()
+
+    scandir = os.scandir
+    def kein_zugriff(path="."):
+        if Path(path).name == "gesperrt":
+            raise PermissionError(f"Zugriff verweigert: {path}")
+        return scandir(path)
+    os.scandir = kein_zugriff
+    try:
+        scheitert(PermissionError, src, "z", brain)
+    finally:
+        os.scandir = scandir
+    assert stand() == vorher
+
+    (src / "c.txt").write_text("# neu", encoding="utf-8")
+    read_bytes = Path.read_bytes
+    def belegt(self):
+        if self.name == "a.txt":
+            raise PermissionError("Datei ist gesperrt")
+        return read_bytes(self)
+    Path.read_bytes = belegt
+    try:
+        s = ingest(src, "z", brain, convert=fake)
+    finally:
+        Path.read_bytes = read_bytes
+    assert len(s["fehler"]) == 1 and s["neu"] == 1 and s["unverändert"] == 2 and s["gelöscht"] == 0, s
+    assert (brain / "context/z/a.txt.md").exists()
 
 print("ok")

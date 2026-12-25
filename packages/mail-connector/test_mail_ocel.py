@@ -2,6 +2,8 @@
 
     uv run python test_mail_ocel.py
 """
+import email
+import email.policy
 import json
 import sys
 import tempfile
@@ -85,6 +87,26 @@ def main():
         except ValueError:
             pass
         print("Datenschutz: keine Adressen, Betreffe, Texte, Message-IDs im Log; Salz Pflicht ok")
+
+        def ohne_id(raw):
+            m = email.message_from_bytes(raw, policy=email.policy.default)
+            del m["Message-ID"]
+            return m.as_bytes()
+
+        def lauf(*roh):
+            return to_ocel(list(roh), "test-salz", "firma.example", rechnungen)["events"]
+
+        a, c = mails[0], mails[2]
+        b = mail(6, KRED, ICH, "Nachfrage", "Später eingetroffen, liegt zeitlich dazwischen.",
+                 "Tue, 10 Mar 2026 08:00:00 +0100")
+        erst, dann = lauf(a, c), lauf(a, b, c)
+        assert [e["id"] for e in erst] == [dann[0]["id"], dann[2]["id"]], "IDs bleiben beim Nachladen stabil"
+        assert len({e["id"] for e in dann}) == 3 and all(e["id"].startswith("mail-") for e in dann)
+        ohne = ohne_id(c)
+        erst, dann = lauf(ohne), lauf(a, ohne)
+        assert erst[0] == dann[1], "ohne Message-ID: gleiche ID und gleicher Verlauf in beiden Läufen"
+        assert len(lauf(a, a)) == 1 and len(lauf(ohne, ohne)) == 1, "Dubletten ergeben ein Event"
+        print("Stabile IDs, Dubletten ok")
 
         class FakeIMAP:
             calls = []

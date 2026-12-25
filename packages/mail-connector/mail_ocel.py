@@ -70,18 +70,25 @@ def to_ocel(raw_mails: Iterable[bytes], salt: str, eigene_domain: str,
     mails = []
     for raw in raw_mails:
         msg = email.message_from_bytes(raw, policy=email.policy.default)
-        mails.append((email.utils.parsedate_to_datetime(msg["Date"]), msg))
+        # Schlüssel unabhängig von der Position: IDs bleiben beim Nachladen stabil
+        key = str(msg["Message-ID"] or "").strip() or "\n".join(str(msg[h] or "") for h in ("Date", "From", "Subject"))
+        mails.append((email.utils.parsedate_to_datetime(msg["Date"]), key, msg))
     mails.sort(key=lambda m: m[0])
 
     objects: dict[str, str] = {}             # id → type
     verlauf_rechnungen: dict[str, set[str]] = {}
     events = []
-    for i, (ts, msg) in enumerate(mails, 1):
+    gesehen: set[str] = set()
+    for ts, key, msg in mails:
+        event_id = f"mail-{_hash(salt, key)}"
+        if event_id in gesehen:  # dieselbe Mail doppelt im Postfach
+            continue
+        gesehen.add(event_id)
         absender = email.utils.parseaddr(msg["From"] or "")[1].lower()
         domain = absender.rpartition("@")[2]
         intern = domain == eigene_domain.lower()
         refs = (msg["References"] or "").split() or (msg["In-Reply-To"] or "").split()
-        root = refs[0] if refs else (msg["Message-ID"] or f"ohne-id-{i}")
+        root = refs[0] if refs else key
         verlauf = f"MV-{_hash(salt, root)}"
         betreff, text = msg["Subject"] or "", _text(msg)
 
@@ -100,7 +107,7 @@ def to_ocel(raw_mails: Iterable[bytes], salt: str, eigene_domain: str,
                   {"objectId": person, "qualifier": "Absender"}])
         objects.update({r: "Rechnung" for r in rnrs} | {k: "Kreditor" for k in kreditoren}
                        | {verlauf: "Mailverlauf", person: "Person"})
-        events.append({"id": f"mail-{i}", "type": f"{thema} {'gesendet' if intern else 'eingegangen'}",
+        events.append({"id": event_id, "type": f"{thema} {'gesendet' if intern else 'eingegangen'}",
                        "time": ts.isoformat(), "attributes": [{"name": "kanal", "value": "E-Mail"}],
                        "relationships": rel})
 

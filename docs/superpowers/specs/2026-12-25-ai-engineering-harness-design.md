@@ -3,15 +3,17 @@
 Stand 2026-12-25. Status: **Entwurf, wartet auf Freigabe.** Gebaut ist noch nichts.
 
 ## Absicht
-Der Harness baut bisher Agenten samt Leitplanken. Er sagt nicht, ob er selbst hilft, wann welches Modell passt, wie andere Agenten ihn nutzen oder wie aus Läufen etwas gelernt wird. Diese vier Lücken schließen wir, möglichst mit vorhandener Open Source.
+Der Harness baut bisher Agenten samt Leitplanken. Er sagt nicht, ob er selbst hilft, wann welches Modell passt, wie andere Agenten ihn nutzen oder wie aus Läufen etwas gelernt wird. Außerdem sieht niemand laufend, was die Agenten tun und kosten, und die Datenwege sind einzelne Skripte. Diese sechs Lücken schließen wir, möglichst mit vorhandener Open Source.
 
 **Ziele**
 1. Messbar: Der Skill `build-agent` schlägt „kein Skill“ auf festen Fällen, oder wir kürzen ihn.
 2. Begründete Modellwahl: Regel, Prompt, RAG, fertiges offenes Modell oder Finetuning, jeweils nach gemessenem Scheitern der Stufe davor.
 3. Agent-native: Ein fremder Agent nutzt die ERP-Lesetools über MCP, mit nachweisbarer Identität und nicht mehr Rechten als nötig.
 4. Lernschleife: Ein Fehler im Lauf wird geprüfter Fall, dann Regressionstest; Modell- und Prompt-Wechsel gehen durch ein Tor.
+5. Sichtbar: Verhalten, Fehler, Antwortzeit und Kosten jedes Agenten im Browser, mit Alarm bei überschrittenen Grenzen.
+6. Verlässliche Daten: ERP, Mails und Traces laden wiederholbar, mit Prüfung, Verlauf und Herkunft.
 
-**Keine Ziele:** eigenes Agenten-Framework, eigene Trainingsplattform, Modell-Router, Agenten-Schwärme, Mehrbenutzerbetrieb.
+**Keine Ziele:** Deployment (auf Wunsch des Nutzers zurückgestellt), eigenes Agenten-Framework, eigene Trainingsplattform, Modell-Router, Agenten-Schwärme, Mehrbenutzerbetrieb.
 
 **Wäre ein Misserfolg:** mehr Text im Skill ohne gemessenen Nutzen; ein Finetuning ohne Gegentest; personenbezogene Inhalte in Git.
 
@@ -28,7 +30,10 @@ Lizenz und Aktivität am 2026-12-25 per GitHub-API und PyPI geprüft. Ausgeführ
 | Modell, nur bei Bedarf | [transformers](https://github.com/huggingface/transformers) + [mmBERT-small](https://huggingface.co/jhu-clsp/mmBERT-small); [TRL](https://github.com/huggingface/trl) + [PEFT](https://github.com/huggingface/peft), optional [Unsloth](https://github.com/unslothai/unsloth) | Apache-2.0, mmBERT MIT | Training auf gemieteter GPU |
 | Agent-native | [FastMCP](https://github.com/PrefectHQ/fastmcp) `>=4.2.11,<5` | Apache-2.0 | MCP-Server, Token-Prüfung, Tests |
 | Lernschleife | eigene Runner, JSONL, Git | – | bleiben |
-| Lernschleife, später | [MLflow](https://github.com/mlflow/mlflow), [GEPA](https://github.com/gepa-ai/gepa) | Apache-2.0, MIT | Oberfläche bei zweitem Prüfer; Prompt-Optimierung ab 30 Fällen |
+| Lernschleife, später | [GEPA](https://github.com/gepa-ai/gepa) | MIT | Prompt-Optimierung ab 30 Fällen |
+| Überwachung | [MLflow](https://github.com/mlflow/mlflow) 3.19.0 | Apache-2.0 | Oberfläche für Verhalten, Fehler, Tokens, Kosten; ein Befehl, SQLite, kein Docker |
+| Überwachung, Ersatz | [OpenLIT](https://github.com/openlit/openlit) | Apache-2.0 | falls MLflow unter Windows scheitert; braucht Docker und ClickHouse |
+| Daten | [dlt](https://github.com/dlt-hub/dlt), [DuckDB](https://github.com/duckdb/duckdb) | Apache-2.0, MIT | Laden mit Schemavertrag und Verlauf; lokale Datenbank |
 
 **Eigene Projekte:** Aus `openparl-extract` (Apache-2.0) übernehmen wir das Muster „Antworten anhängen, jede Änderung protokollieren, letzte gilt“. Der Code selbst hängt am Parlamentsschema und lohnt keine Portierung. Die Zitatprüfung von dort (`verify.py`) passt später zum RAG-Agenten. Rechteprüfung und MCP-Vorlage deckt FastMCP zusammen mit unserer `Identity` ab.
 
@@ -38,10 +43,11 @@ Lizenz und Aktivität am 2026-12-25 per GitHub-API und PyPI geprüft. Ausgeführ
 | Ansatz | Vorteil | Nachteil |
 |---|---|---|
 | **A. Dünne Schicht auf dem Bestand (Vorschlag)** | wenig Code, offline, jede Stufe einzeln rückbaubar | Prüfung im Terminal statt in einer Oberfläche |
-| B. Plattform (MLflow oder Langfuse als Zentrum) | fertige Oberfläche | zweite Datenquelle neben Git, Dauerbetrieb auf dem Laptop |
+| B. Plattform (MLflow oder Langfuse als führendes System) | alles an einem Ort | Labels und Traces hängen an einem fremden Datenformat. Wir nutzen MLflow nur als Ansicht |
 | C. Training zuerst | sichtbar „AI Engineering“ | trainiert auf 16 Angriffen; ohne Messung nicht beurteilbar |
 
 ## Systementwurf (Stufe 1: ein Rechner, ein Entwickler)
+Deployment fehlt bewusst: Bis dahin starten Agent, Wächter und Datenlauf von Hand.
 Annahmen: unter 1.000 Läufe pro Tag, unter 1 GB pro Jahr, ein Schreiber je Datei. Batch genügt.
 
 ```
@@ -59,10 +65,24 @@ Annahmen: unter 1.000 Läufe pro Tag, unter 1 GB pro Jahr, ein Schreiber je Date
                                        │ config.md in Git, zurück mit git revert
 ```
 
+Dazu kommen Überwachung und Datenbasis:
+
+```
+ traces/*.jsonl ──┬─OTLP, darf ausfallen──> MLflow (Ansicht im Browser)
+                  ├──> Wächter ──> Alarm, bei Kosten STOP-Datei (Kill-Switch)
+ ERP ─────────────┤
+ Mails (OCEL) ────┴─dlt──> DuckDB: roh ──> geprueft ──> produkt
+                                    Quelle    │  neu erzeugbar
+                                              └──> Quarantäne
+```
+
 ### Entscheidungen
 | Entscheidung | Wahl | Warum | hilft | schadet |
 |---|---|---|---|---|
-| Datenbank | keine; JSON-Dateien | ein Schreiber, keine Joins, kleine Mengen | Wartbarkeit | Skalierung |
+| Speicher für Traces und Labels | JSON-Dateien | ein Schreiber, keine Joins, kleine Mengen | Wartbarkeit | Skalierung |
+| Speicher für Auswertung | DuckDB | Joins über ERP, Mails und Traces; liest viele Zeilen, wenige Spalten | Wartbarkeit | nur ein Schreiber |
+| Verlauf im ERP-Abzug | jede Änderung als neue Version (SCD2) | Beträge ändern sich nachträglich; Löschungen bleiben sichtbar | Zuverlässigkeit | Tabelle wächst |
+| Überwachung | Ansicht getrennt von der Quelle | Ausfall der Oberfläche stört keinen Agenten | Zuverlässigkeit | Kosten in MLflow nur geschätzt |
 | Quelle und Ableitung | Traces, Inhalte und Labels sind Quelle, alles andere wird erzeugt | ein Fehler im Export ist reparierbar | Zuverlässigkeit | etwas Rechenzeit |
 | Inhalt getrennt von Traces | eine Datei je Lauf, Span verweist darauf | Löschen heißt eine Datei löschen; Traces bleiben teilbar | Wartbarkeit, DSGVO | zweiter Schreibvorgang |
 | Zwei Schreibvorgänge | Inhalt zuerst atomar, dann Verweis am Span | ein Absturz hinterlässt höchstens eine Datei ohne Verweis | Zuverlässigkeit | – |
@@ -81,6 +101,8 @@ Annahmen: unter 1.000 Läufe pro Tag, unter 1 GB pro Jahr, ein Schreiber je Date
 | MCP-Schlüssel fehlt oder Token abgelaufen | kein Zugriff | alles verboten, Eintrag im Audit |
 | neues Modell schlechter | Fehler im Betrieb | Tor vor dem Wechsel, `git revert` danach |
 | Löschverlangen | Inhalt steckt in Datensatz oder Modell | Löschung markiert betroffene Datensätze als ungültig; Modelle werden vom Basismodell neu trainiert, nie aufeinander gestapelt |
+| MLflow aus | keine Live-Ansicht | Traces laufen weiter, Wächter liest die Dateien |
+| Datenquelle leer oder weg | Bestand könnte gelöscht werden | Lauf bricht ab, letzter guter Stand bleibt |
 | Laptop defekt | Traces und Labels weg | in Kauf genommen: nur erfundene Daten, Regressionsfälle liegen in Git |
 
 ### Bewertung nach DDIA
@@ -119,8 +141,10 @@ Die [Usage Policy](https://www.anthropic.com/legal/aup) von Anthropic (gültig a
 | [B Modellwahl](../plans/2026-12-25-b-modellwahl.md) | Entscheidungsleiter, Injection-Test, Go/No-Go fürs Training | – |
 | [C Agent-native](../plans/2026-12-25-c-agent-native.md) | Finance-Lesetools über MCP mit Identität | – |
 | [D Lernschleife](../plans/2026-12-25-d-lernschleife.md) | Inhalte, Labels, Datensatz-Export, Freigabetor | – |
+| [E Überwachung](../plans/2026-12-26-e-ueberwachung.md) | Live-Ansicht, Kosten, Alarm | – |
+| [F Data Engineering](../plans/2026-12-26-f-data-engineering.md) | Datenbasis aus ERP, Mails, Traces | E Task 1 (Trace-Attribute) |
 
-A zuerst, weil es die anderen absichert. B, C und D sind unabhängig, laufen aber nacheinander: B, C und D ändern alle das Guardrails-Paket. Jeder Plan endet in einem eigenen PR.
+Reihenfolge: **A, E, F, D, B, C.** A sichert alles andere ab. E und F liefern die Daten, die D und B brauchen. Nacheinander, weil B, C, D und E alle das Guardrails-Paket ändern. Jeder Plan endet in einem eigenen PR.
 
 ## Tore vor der Übernahme
 Alle Selbsttests grün, Modell-Evals ohne neuen Fehler bei kritischen Fällen, Report im PR. Skill-Installation nach `~/.claude` erst nach Freigabe. Rückweg ist jeweils `git revert` des PR.

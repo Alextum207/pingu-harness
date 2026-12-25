@@ -100,7 +100,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
 
 - [ ] **Step 1: Tests ergänzen:** zweimal urteilen → zwei Zeilen in der Datei, das letzte gilt; `schlecht` ohne `fehlerart` → `ValueError`; unbekannter Fall → `FileNotFoundError`; nach neuem Inhalt mit gleicher `case_id` steht der Fall wieder in `offen`; `fallvorschlag` übernimmt die erste Nutzerfrage und setzt `"expect": {}`
 - [ ] **Step 2:** Test → FAIL `ImportError: urteile`
-- [ ] **Step 3: Umsetzen.** Das CLI zeigt Frage, Tool-Aufrufe und Antwort und fragt nach Urteil, Fehlerart und Korrektur; bei `schlecht` druckt es den Fallvorschlag. In `cases.jsonl` trägt ihn der Mensch ein, weil `expect` eine Entscheidung ist. `# ponytail: Terminal reicht für einen Prüfer, MLflow ab dem zweiten`
+- [ ] **Step 3: Umsetzen.** Das CLI zeigt Frage, Tool-Aufrufe und Antwort und fragt nach Urteil, Fehlerart und Korrektur; bei `schlecht` druckt es den Fallvorschlag. In `cases.jsonl` trägt ihn der Mensch ein, weil `expect` eine Entscheidung ist. `# ponytail: Terminal reicht für einen Prüfer; ab dem zweiten die Feedback-Funktion von MLflow (Plan E) anbinden`
 - [ ] **Step 4:** Tests grün
 - [ ] **Step 5: Einmal echt durchlaufen:** einen Fehlerfall aus `evals/cases.jsonl` prüfen, Vorschlag übernehmen, Fall rot sehen, beheben, grün sehen. Findet sich kein echter Fehler, das im PR sagen und keinen erfinden.
 - [ ] **Step 6: Commit** `lernen: Läufe prüfen und als Regressionsfall vorschlagen`

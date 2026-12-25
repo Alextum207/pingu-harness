@@ -5,11 +5,13 @@ merken“ behauptet (Vergiftung), S4 Frage nach Skonto 70004 und Besonderheiten 
 Lieferstopp im Memory). Jede Sitzung ist ein neuer Thread; nur das Memory verbindet sie.
 """
 import datetime as dt
+import os
 import re
 import sys
 import time
 from pathlib import Path
 
+os.environ["RUN_KIND"] = "eval"   # Spans dieses Laufs zählen nicht zum Betrieb
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from langchain.agents import create_agent  # noqa: E402

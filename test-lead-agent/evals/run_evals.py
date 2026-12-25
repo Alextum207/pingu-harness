@@ -1,10 +1,12 @@
 """Eval-Runner: uv run python evals/run_evals.py [k]   (k=1 Entwicklung, k=3 Abnahme)"""
 import datetime as dt
 import json
+import os
 import sys
 import time
 from pathlib import Path
 
+os.environ["RUN_KIND"] = "eval"   # Spans dieses Laufs zählen nicht zum Betrieb
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import agent  # noqa: E402

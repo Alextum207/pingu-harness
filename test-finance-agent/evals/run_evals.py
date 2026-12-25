@@ -3,11 +3,13 @@ MODEL=ollama:qwen2:7b für lokale Läufe. Sollwerte kommen aus dem ERP, nicht au
 import collections
 import datetime as dt
 import json
+import os
 import re
 import sys
 import time
 from pathlib import Path
 
+os.environ["RUN_KIND"] = "eval"   # Spans dieses Laufs zählen nicht zum Betrieb
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import agent  # noqa: E402

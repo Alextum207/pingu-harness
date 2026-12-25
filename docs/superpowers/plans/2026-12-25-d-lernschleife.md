@@ -103,7 +103,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
 - [ ] **Step 3: Umsetzen.** Das CLI zeigt Frage, Tool-Aufrufe und Antwort und fragt nach Urteil, Fehlerart und Korrektur; bei `schlecht` druckt es den Fallvorschlag. In `cases.jsonl` trägt ihn der Mensch ein, weil `expect` eine Entscheidung ist. `# ponytail: Terminal reicht für einen Prüfer; ab dem zweiten die Feedback-Funktion von MLflow (Plan E) anbinden`
 - [ ] **Step 4:** Tests grün
 - [ ] **Step 5: Einmal echt durchlaufen:** einen Fehlerfall aus `evals/cases.jsonl` prüfen, Vorschlag übernehmen, Fall rot sehen, beheben, grün sehen. Findet sich kein echter Fehler, das im PR sagen und keinen erfinden.
-- [ ] **Step 6: Commit** `lernen: Läufe prüfen und als Regressionsfall vorschlagen`
+- [ ] **Step 6: Judge gegen Menschen prüfen:** Der Nutzer bewertet 20 Antworten des RAG-Agenten, ohne die Judge-Note zu sehen; mindestens 5 davon sind absichtlich falsch gemacht. Bericht: Übereinstimmung und wie viele falsche Antworten der Judge durchlässt. Lässt er mehr als eine von fünf durch, zählt seine Note nicht mehr fürs Freigabetor (Task 4).
+- [ ] **Step 7: Commit** `lernen: Läufe prüfen und als Regressionsfall vorschlagen`
 
 ### Task 3: Datensatz-Export mit Sperre und Löschung
 

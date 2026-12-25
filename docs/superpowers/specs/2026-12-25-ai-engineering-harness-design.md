@@ -3,7 +3,7 @@
 Stand 2026-12-25. Status: **Entwurf, wartet auf Freigabe.** Gebaut ist noch nichts.
 
 ## Absicht
-Der Harness baut bisher Agenten samt Leitplanken. Er sagt nicht, ob er selbst hilft, wann welches Modell passt, wie andere Agenten ihn nutzen oder wie aus Läufen etwas gelernt wird. Außerdem sieht niemand laufend, was die Agenten tun und kosten, und die Datenwege sind einzelne Skripte. Diese sechs Lücken schließen wir, möglichst mit vorhandener Open Source.
+Der Harness baut bisher Agenten samt Leitplanken. Er sagt nicht, ob er selbst hilft, wann welches Modell passt, wie andere Agenten ihn nutzen oder wie aus Läufen etwas gelernt wird. Außerdem sieht niemand laufend, was die Agenten tun und kosten, und die Datenwege sind einzelne Skripte. Diese sieben Lücken schließen wir, möglichst mit vorhandener Open Source.
 
 **Ziele**
 1. Messbar: Der Skill `build-agent` schlägt „kein Skill“ auf festen Fällen, oder wir kürzen ihn.
@@ -12,8 +12,9 @@ Der Harness baut bisher Agenten samt Leitplanken. Er sagt nicht, ob er selbst hi
 4. Lernschleife: Ein Fehler im Lauf wird geprüfter Fall, dann Regressionstest; Modell- und Prompt-Wechsel gehen durch ein Tor.
 5. Sichtbar: Verhalten, Fehler, Antwortzeit und Kosten jedes Agenten im Browser, mit Alarm bei überschrittenen Grenzen.
 6. Verlässliche Daten: ERP, Mails und Traces laden wiederholbar, mit Prüfung, Verlauf und Herkunft.
+7. Sicheres Wissen: Jeder sieht nur erlaubte Dokumente, die Suche ist gemessen, ein Modellausfall endet geordnet.
 
-**Keine Ziele:** Deployment (auf Wunsch des Nutzers zurückgestellt), eigenes Agenten-Framework, eigene Trainingsplattform, Modell-Router, Agenten-Schwärme, Mehrbenutzerbetrieb.
+**Keine Ziele:** Deployment (auf Wunsch des Nutzers zurückgestellt), eigenes Agenten-Framework, eigene Trainingsplattform, Modell-Router, Agenten-Schwärme, Mehrbenutzerbetrieb, eigene ML-Modelle auf erfundenen Daten.
 
 **Wäre ein Misserfolg:** mehr Text im Skill ohne gemessenen Nutzen; ein Finetuning ohne Gegentest; personenbezogene Inhalte in Git.
 
@@ -143,8 +144,9 @@ Die [Usage Policy](https://www.anthropic.com/legal/aup) von Anthropic (gültig a
 | [D Lernschleife](../plans/2026-12-25-d-lernschleife.md) | Inhalte, Labels, Datensatz-Export, Freigabetor | – |
 | [E Überwachung](../plans/2026-12-26-e-ueberwachung.md) | Live-Ansicht, Kosten, Alarm | – |
 | [F Data Engineering](../plans/2026-12-26-f-data-engineering.md) | Datenbasis aus ERP, Mails, Traces | E Task 1 (Trace-Attribute) |
+| [G Retrieval und Ausfall](../plans/2026-12-26-g-retrieval-und-ausfall.md) | Rechte pro Dokument, gemessene Suche, Ersatzmodell | F Task 1 (Import-Schutz) |
 
-Reihenfolge: **A, E, F, D, B, C.** A sichert alles andere ab. E und F liefern die Daten, die D und B brauchen. Nacheinander, weil B, C, D und E alle das Guardrails-Paket ändern. Jeder Plan endet in einem eigenen PR.
+Reihenfolge: **A, E, F, G, D, B, C.** A sichert alles andere ab. E und F liefern die Daten, die D und B brauchen. Nacheinander, weil B, C, D, E und G alle das Guardrails-Paket ändern. Jeder Plan endet in einem eigenen PR.
 
 ## Tore vor der Übernahme
 Alle Selbsttests grün, Modell-Evals ohne neuen Fehler bei kritischen Fällen, Report im PR. Skill-Installation nach `~/.claude` erst nach Freigabe. Rückweg ist jeweils `git revert` des PR.

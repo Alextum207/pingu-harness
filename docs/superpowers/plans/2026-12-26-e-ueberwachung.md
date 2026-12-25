@@ -21,6 +21,16 @@
 - Deployment ist nicht Teil dieses Plans.
 - Branch `feat/ueberwachung`; Commit-Nachrichten enden mit `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`.
 
+## Versuch vom 2026-12-26
+MLflow 3.19.0 lief unter Windows mit 269 vorhandenen Test-Läufen (1.633 Spans), eingespielt über `/v1/traces`:
+- Läufe, Fehler, Tokens, Antwortzeit, Kosten und Tool-Fehlerquote sind im Dashboard sichtbar.
+- Die Kostenschätzung lag 4,1 % über unseren `cost.usd` (236 Aufrufe mit beiden Werten). Ohne vollen Modellnamen und Anbieter zeigt MLflow gar keine Kosten, deshalb ist Task 1 Voraussetzung.
+- Unter Windows gibt es keine Hintergrund-Jobs. Die automatische Bewertung durch Judges fällt damit aus; Qualität messen weiter unsere Evals.
+- Das Dashboard zeigt zuerst nur die letzten sieben Tage.
+- `erp_kreditor` erschien mit 40 % Fehlern. Die meisten stammen aus Ausfalltests; das zeigt, warum `run.kind` und `error.type` nötig sind.
+
+Nicht geprüft: Live-Export aus einem laufenden Agenten, das ist Task 2.
+
 ## Review Focus
 1. MLflow läuft nicht: Der Agent antwortet normal, die JSONL-Datei ist vollständig.
 2. Leerzeile oder halbe Zeile im Trace: Auswertung läuft weiter und meldet die Zahl der defekten Zeilen.
@@ -38,7 +48,7 @@
 - Modify: `packages/agent-guardrails/agent_guardrails/tracing.py`, `agent_guardrails/claude_cli.py`, `packages/agent-guardrails/test_guardrails.py`, `test-*/evals/run_*.py`
 
 **Interfaces:**
-- Produces: `lies_spans(ordner: Path) -> tuple[list[dict], int]` (Spans und Zahl defekter Zeilen; Leerzeilen zählen nicht als defekt); neue Span-Attribute `gen_ai.response.model`, `gen_ai.provider.name`, `gen_ai.usage.cache_read.input_tokens`, `gen_ai.usage.cache_write.input_tokens`, `run.kind` (`"betrieb"` oder `"eval"`, aus Umgebungsvariable `RUN_KIND`, Vorgabe `betrieb`)
+- Produces: `lies_spans(ordner: Path) -> tuple[list[dict], int]` (Spans und Zahl defekter Zeilen; Leerzeilen zählen nicht als defekt); neue Span-Attribute `gen_ai.response.model`, `gen_ai.provider.name`, `gen_ai.usage.cache_read.input_tokens`, `gen_ai.usage.cache_write.input_tokens`, `error.type` (aus `error_type` der Tool-Antwort oder dem Exception-Namen), `run.kind` (`"betrieb"` oder `"eval"`, aus Umgebungsvariable `RUN_KIND`, Vorgabe `betrieb`)
 
 - [ ] **Step 1: Tests ergänzen**
 
@@ -53,7 +63,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
     assert export_eventlog(Path(d), Path(d) / "o.csv") == 2
 ```
 
-Dazu ein Test mit einem Attrappen-Modell, dessen Antwort `response_metadata={"model_name": "claude-haiku-5-5", "cost_usd": 0.001}` trägt: Der Span hat `gen_ai.response.model == "claude-haiku-5-5"` und `gen_ai.provider.name == "anthropic"`.
+Dazu ein Test mit einem Attrappen-Modell, dessen Antwort `response_metadata={"model_name": "claude-haiku-5-5", "cost_usd": 0.001}` trägt: Der Span hat `gen_ai.response.model == "claude-haiku-5-5"` und `gen_ai.provider.name == "anthropic"`. Ein Tool, das `fail("not_found", …)` liefert, ergibt `error.type == "not_found"`.
 
 - [ ] **Step 2:** `cd packages/agent-guardrails && uv run python test_guardrails.py` → FAIL `ImportError: lies_spans`
 - [ ] **Step 3: Umsetzen.** `export_eventlog` nutzt `lies_spans` und druckt die Zahl defekter Zeilen. Anbieter aus dem Modellnamen: `claude*` → `anthropic`, sonst Präfix vor `:`; unbekannt → Attribut weglassen. `claude_cli.py` gibt Cache-Tokens als `input_token_details` weiter (`cache_read`, `cache_creation`). Fehlen Kosten und Preis, wird `cost.usd` weggelassen statt 0 gesetzt. Alle Eval-Runner setzen `RUN_KIND=eval`.
@@ -122,7 +132,25 @@ assert "keine Läufe" in alarm(lauf(1, usd=9, tool="ERROR", art="eval"))      # 
 - [ ] **Step 5: Ernstfall proben:** Grenze auf 0,0001 $ setzen, einen Lauf mit `RUN_KIND=betrieb` machen, Wächter starten → Alarm, `STOP-finance-recherche` liegt da, der nächste Lauf endet mit „Angehalten durch Kill-Switch“. Danach beides zurücknehmen; Ausgabe in den PR.
 - [ ] **Step 6: Commit** `ueberwachung: Wächter für Kosten, Fehler und Antwortzeit`
 
-### Task 4: In den Skill
+### Task 4: Drift und Störungen
+
+**Befund:** `deploy.md` beschreibt den Drift-Vergleich nur als Handarbeit. Einen Ablauf für Störungen gibt es nicht.
+
+**Files:**
+- Modify: `agent_guardrails/waechter.py`, `test_waechter.py`, `test-finance-agent/config.md`
+- Create: `setup-entwurf/build-agent/references/incident.md` (höchstens 40 Zeilen)
+
+**Interfaces:**
+- Produces: `drift(spans: list[dict], tag: str, tage: int = 7) -> list[str]`; vergleicht den Tag mit den sieben Tagen davor: Anteil je Tool, Fehlerquote je `error.type`, Tokens pro Lauf
+
+- [ ] **Step 1: Tests ergänzen:** gleiche Verteilung → leer; Tool-Anteil von 10 % auf 60 % → Meldung mit Tool-Namen; Tokens pro Lauf verdoppelt → Meldung; weniger als 20 Läufe im Vergleich → `zu wenig Daten`; nur `run.kind == "betrieb"` zählt
+- [ ] **Step 2:** Test → FAIL `ImportError: drift`
+- [ ] **Step 3: Umsetzen.** Meldung ab 20 Prozentpunkten Änderung bei Anteilen und ab 50 % bei Tokens; beide Grenzen in `config.md`.
+- [ ] **Step 4: Ablauf bei Störungen schreiben:** anhalten (STOP-Datei) → Umfang aus den Traces → zurück auf die letzte gute Version → Ursache → Fall ins Golden Set → Stopp aufheben. Je Schritt ein Befehl.
+- [ ] **Step 5:** Ablauf einmal mit einem absichtlich verschlechterten Prompt durchspielen, Dauer und Ausgabe in den PR
+- [ ] **Step 6: Commit** `ueberwachung: Drift-Warnung und Ablauf bei Störungen`
+
+### Task 5: In den Skill
 
 **Files:**
 - Create: `setup-entwurf/build-agent/references/monitoring.md` (höchstens 50 Zeilen)

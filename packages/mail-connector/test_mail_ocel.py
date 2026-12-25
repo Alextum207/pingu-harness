@@ -5,6 +5,8 @@
 import email
 import email.policy
 import json
+import os
+import subprocess
 import sys
 import tempfile
 from email.message import EmailMessage
@@ -107,6 +109,24 @@ def main():
         assert erst[0] == dann[1], "ohne Message-ID: gleiche ID und gleicher Verlauf in beiden Läufen"
         assert len(lauf(a, a)) == 1 and len(lauf(ohne, ohne)) == 1, "Dubletten ergeben ein Event"
         print("Stabile IDs, Dubletten ok")
+
+        out = tmp / "log.jsonocel"
+        out.write_text("alter Stand", encoding="utf-8")
+        leer = tmp / "leer"
+        leer.mkdir()
+        for quelle, fehler in ((tmp / "nicht-verbunden", FileNotFoundError), (leer, RuntimeError)):
+            try:
+                list(from_eml_dir(quelle))
+                raise AssertionError(f"{fehler.__name__} erwartet")
+            except fehler:
+                pass
+            r = subprocess.run([sys.executable, str(Path(__file__).parent / "mail_ocel.py"), str(quelle), str(out),
+                                "--erp", str(db), "--eigene-domain", "firma.example"],
+                               capture_output=True, text=True, encoding="utf-8",
+                               env=os.environ | {"MAIL_PSEUDO_SALT": "test-salz", "PYTHONIOENCODING": "utf-8"})
+            assert r.returncode != 0 and str(quelle.name) in r.stderr and "Traceback" not in r.stderr, r.stderr
+            assert out.read_text(encoding="utf-8") == "alter Stand"
+        print("CLI: fehlende oder leere Quelle überschreibt nichts")
 
         class FakeIMAP:
             calls = []

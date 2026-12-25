@@ -63,6 +63,17 @@ def _wanted(p: Path, src: Path) -> bool:
     return p.is_file() and not SKIP_DIRS & set(parts) and not any(x.startswith((".", "~$")) for x in parts)
 
 
+def _files(src: Path) -> list[Path]:
+    def abbrechen(e: OSError):
+        raise e  # rglob überspringt unlesbare Ordner still; ihre Dokumente gälten dann als gelöscht
+
+    files = []
+    for ordner, unterordner, namen in os.walk(src, onerror=abbrechen):
+        unterordner[:] = [d for d in unterordner if d not in SKIP_DIRS and not d.startswith((".", "~$"))]
+        files += [p for n in namen if _wanted(p := Path(ordner, n), src)]
+    return sorted(files)
+
+
 def _title(text: str, fallback: str) -> str:
     # nur echte Überschriften ("# Titel", "## Titel"), nicht "#tag"
     return next((m[1].strip() for l in text.splitlines() if (m := re.match(r"#{1,6} +(\S.*)", l))), fallback)
@@ -80,7 +91,7 @@ def ingest(src: Path, name: str, brain: Path = BRAIN, convert=None, max_loeschan
     out_root = brain / "context" / name
     if not src.is_dir():
         raise FileNotFoundError(f"Kein Ordner: {src}")
-    files = sorted(p for p in src.rglob("*") if _wanted(p, src))
+    files = _files(src)
     if not files:
         raise RuntimeError(f"Keine Dokumente in {src}; Brain bleibt unverändert")
     # Löschprüfung vor dem ersten Schreiben: die Zielpfade folgen allein aus der Dateiliste
@@ -95,11 +106,11 @@ def ingest(src: Path, name: str, brain: Path = BRAIN, convert=None, max_loeschan
 
     for f, out in ziele.items():
         rel = f.relative_to(src)
-        digest = hashlib.sha256(f.read_bytes()).hexdigest()
-        if out.exists() and f"\nx-sha256: {digest}\n" in out.read_text(encoding="utf-8").partition("\n---\n")[0] + "\n":
-            stats["unverändert"] += 1
-            continue
         try:
+            digest = hashlib.sha256(f.read_bytes()).hexdigest()
+            if out.exists() and f"\nx-sha256: {digest}\n" in out.read_text(encoding="utf-8").partition("\n---\n")[0] + "\n":
+                stats["unverändert"] += 1
+                continue
             text, by = convert(f)
             text = text.strip()
         except Exception as e:  # eine kaputte Datei darf den Lauf nicht abbrechen
@@ -181,6 +192,6 @@ if __name__ == "__main__":
     try:
         s = ingest(a.ordner.resolve(), a.quellname, a.brain_ordner.resolve(),
                    max_loeschanteil=1.0 if a.loeschen_erlaubt else 0.5)
-    except (FileNotFoundError, RuntimeError) as e:
+    except (OSError, RuntimeError) as e:
         sys.exit(str(e))
     print(json.dumps(s, ensure_ascii=False, indent=1))

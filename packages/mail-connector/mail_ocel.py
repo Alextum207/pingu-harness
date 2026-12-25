@@ -18,6 +18,7 @@ import imaplib
 import json
 import re
 import sqlite3
+import sys
 from pathlib import Path
 from typing import Iterable, Iterator
 
@@ -28,7 +29,13 @@ THEMEN = [("Mahnung", r"mahnung|zahlungserinnerung"), ("Gutschrift", r"gutschrif
 
 
 def from_eml_dir(folder: Path) -> Iterator[bytes]:
-    for p in sorted(folder.glob("*.eml")):
+    # Eine nicht verbundene Quelle darf den bisherigen Log nicht mit einem leeren überschreiben
+    if not folder.is_dir():
+        raise FileNotFoundError(f"Kein Ordner: {folder}")
+    files = sorted(folder.glob("*.eml"))
+    if not files:
+        raise RuntimeError(f"Keine .eml-Dateien in {folder}")
+    for p in files:
         yield p.read_bytes()
 
 
@@ -128,6 +135,9 @@ if __name__ == "__main__":
     ap.add_argument("--erp", type=Path, required=True)
     ap.add_argument("--eigene-domain", required=True)
     a = ap.parse_args()
-    ocel = to_ocel(from_eml_dir(a.eml_ordner), os.environ["MAIL_PSEUDO_SALT"], a.eigene_domain, rechnungen_aus_erp(a.erp))
+    try:
+        ocel = to_ocel(from_eml_dir(a.eml_ordner), os.environ["MAIL_PSEUDO_SALT"], a.eigene_domain, rechnungen_aus_erp(a.erp))
+    except (OSError, RuntimeError) as e:
+        sys.exit(str(e))
     a.out.write_text(json.dumps(ocel, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"{len(ocel['events'])} Events, {len(ocel['objects'])} Objekte → {a.out}")

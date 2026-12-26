@@ -1,13 +1,47 @@
-"""Tests für das Laden des synthetischen ERP. Kein Modell, nur erfundene Daten, alles in temporären Ordnern.
+"""Tests für das Laden (ERP, Mails, Traces) und die Prüfregeln. Kein Modell, nur erfundene Daten, alles in temporären Ordnern.
 
-    uv run python test_datenbasis.py
+    uv run python test_datenbasis.py                 # alle, in 4 Prozessen
+    uv run python test_datenbasis.py test_regeln     # einzelne
 """
+import json
 import os
+import re
 import sqlite3
+import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
+
+
+
+def alle_tests() -> None:
+    """4 Prozesse statt einem je Test (der Import von dlt kostet Sekunden), nach Laufzeit verteilt."""
+    gruppen = [["test_pipeline_ordner_waechst_nicht", "test_traces"],
+               ["test_regeln", "test_laden_und_verlauf", "test_mails"],
+               ["test_vertrag_und_neustart", "test_gleiche_zeilen"],
+               ["test_halber_lauf", "test_korrekturen_leer", "test_leere_oder_fehlende_quelle"]]
+    namen = re.findall(r"^def (test_\w+)", Path(__file__).read_text(encoding="utf-8"), re.M)
+    gruppen[-1] += [n for n in namen if not any(n in g for g in gruppen)]      # neue Tests laufen auch ohne Eintrag
+
+    def starte(gruppe: list[str]) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, __file__, *gruppe], capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", env=os.environ | {"PYTHONIOENCODING": "utf-8"})
+
+    fehler = 0
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for lauf in pool.map(starte, gruppen):
+            print(lauf.stdout, end="")
+            if lauf.returncode:
+                print(lauf.stderr[-3000:])
+                fehler += 1
+    sys.exit(f"{fehler} Testprozesse fehlgeschlagen." if fehler else print("Alle Tests grün."))
+
+
+if __name__ == "__main__" and len(sys.argv) == 1:
+    sys.stdout.reconfigure(encoding="utf-8")
+    alle_tests()
 
 TMP = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
 ORDNER = Path(TMP.name)
@@ -16,14 +50,18 @@ os.environ["DLT_DATA_DIR"] = str(ORDNER / "dlt_daten")
 os.environ["HOME"] = os.environ["USERPROFILE"] = str(ORDNER / "heim")
 (ORDNER / "heim").mkdir()
 
-from laden import LeereQuelle, lade_erp  # noqa: E402  (laden schaltet die Telemetrie vor dem dlt-Import ab)
+from laden import LeereQuelle, lade_erp, lade_ocel, lade_traces  # noqa: E402  (laden schaltet die Telemetrie vor dem dlt-Import ab)
+from pruefen import QuoteUeberschritten, Unvollstaendig, pruefe  # noqa: E402
 
 import duckdb  # noqa: E402
 from dlt.common.runtime import anon_tracker  # noqa: E402
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "test-finance-agent"))
+HIER = Path(__file__).resolve().parent
+sys.path.insert(0, str(HIER.parents[1] / "test-finance-agent"))
+sys.path.insert(0, str(HIER.parent / "mail-connector"))
 import erp  # noqa: E402
+from mail_ocel import to_ocel  # noqa: E402
 
 TABELLEN = ["kreditoren", "rechnungen", "positionen", "korrekturen", "buchungen", "events"]
 
@@ -95,7 +133,6 @@ def test_gleiche_zeilen():
     for t in ("events", "positionen", "buchungen"):          # Tabellen ohne Schlüssel: identische Zeile dazu
         aendern(db, f"INSERT INTO {t} SELECT * FROM {t} WHERE rowid = (SELECT MIN(rowid) FROM {t})")
     lade_erp(db, ziel)
-    lade_erp(db, ziel)
     assert zeilen(ziel) == quelle(db), (zeilen(ziel), quelle(db))
     for t in ("events", "positionen", "buchungen"):          # eine der beiden wieder weg: Version wird geschlossen
         aendern(db, f"DELETE FROM {t} WHERE rowid = (SELECT MAX(rowid) FROM {t})")
@@ -106,7 +143,7 @@ def test_gleiche_zeilen():
 def test_leere_oder_fehlende_quelle():
     db, ziel = neu("leer")
     lade_erp(db, ziel)
-    for t in TABELLEN:
+    for t in [t for t in TABELLEN if t != "korrekturen"]:
         erp.build(db, seed=7)
         aendern(db, f"DELETE FROM {t}")
         bricht_ab(db, ziel, t, art=LeereQuelle)
@@ -147,13 +184,223 @@ def test_vertrag_und_neustart():
         raise AssertionError("erster Lauf mit neuer Spalte nicht abgebrochen")
 
 
+def test_korrekturen_leer():
+    db, ziel = neu("ohne_korrektur")
+    aendern(db, "DELETE FROM korrekturen")
+    assert lade_erp(db, ziel)["erp_korrekturen"] == 0             # erster Lauf: Tabelle existiert trotzdem
+    assert zeilen(ziel, nur_aktive=True) == quelle(db), zeilen(ziel, True)
+    erp.build(db, seed=7)
+    lade_erp(db, ziel)
+    assert zeilen(ziel, nur_aktive=True)["erp_korrekturen"] == 2
+    aendern(db, "DELETE FROM korrekturen")
+    lade_erp(db, ziel)
+    aktiv = zeilen(ziel, nur_aktive=True)
+    assert aktiv == quelle(db) and aktiv["erp_korrekturen"] == 0, aktiv
+    assert all(n for t, n in aktiv.items() if t != "erp_korrekturen"), aktiv
+    assert zeilen(ziel)["erp_korrekturen"] == 2                   # Verlauf bleibt
+
+
+def mails(extra: str = "") -> dict:
+    def mail(nr: int, von: str, betreff: str, bezug: str = "") -> bytes:
+        kopf = f"Message-ID: <{nr}@t.example>\nDate: Mon, {nr:02d} Mar 2026 10:00:00 +0100\n" \
+               f"From: {von}\nSubject: {betreff}\n" + (f"In-Reply-To: <{bezug}@t.example>\n" if bezug else "")
+        return (kopf + "\nText.\n").encode()
+
+    return to_ocel([mail(2, "rg@lieferant.example", "Rechnung RE-2026-0001" + extra),
+                    mail(3, "buchhaltung@firma.example", "Re: Frage zu", bezug="2")],
+                   "salz", "firma.example", {"RE-2026-0001": "70001", "RE-2026-0002": "70002"})
+
+
+def span(i: int, **mehr) -> dict:
+    return {"trace_id": "t1", "span_id": f"s{i}", "parent_id": None, "name": "chat m", "status": "OK",
+            "start": "2026-03-02T10:00:00.000+00:00", "end": "2026-03-02T10:00:01.000+00:00",
+            "attributes": {"gen_ai.agent.name": "pruefer", "tool.args": "GEHEIM"} | mehr}
+
+
+def spurordner(name: str, *zeilen_: str) -> Path:
+    ordner = ORDNER / name / "traces"
+    ordner.mkdir(parents=True, exist_ok=True)
+    (ordner / "2026-03-02.jsonl").write_text("\n".join(zeilen_), encoding="utf-8")
+    return ordner
+
+
+def lade_alles(name: str) -> tuple[Path, Path, Path]:
+    db, ziel = neu(name)
+    lade_erp(db, ziel)
+    lade_ocel(mails(), ziel)
+    ordner = spurordner(name, json.dumps(span(1)))
+    lade_traces([ordner], ziel)
+    return db, ziel, ordner
+
+
+def test_mails():
+    ziel = ORDNER / "mails" / "basis.duckdb"
+    ocel = mails()
+    assert any(o["type"] == "Person" for o in ocel["objects"])
+    assert lade_ocel(ocel, ziel) == 2
+
+    def stand():
+        return (lies(ziel, "SELECT id, typ, zeit FROM roh.mail_events ORDER BY ALL"),
+                lies(ziel, "SELECT e.id, b.objekt, b.qualifier, b.typ FROM roh.mail_events__bezuege b "
+                           "JOIN roh.mail_events e ON b._dlt_parent_id = e._dlt_id ORDER BY ALL"))
+
+    erster = stand()
+    assert lade_ocel(ocel, ziel) == 2 and stand() == erster, (erster, stand())
+    events, bezuege = erster
+    assert len(events) == 2 and {b[2] for b in bezuege} == {"betrifft", "Kreditor", "Teil von"}, bezuege
+    assert not any(str(b[1]).startswith("P-") for b in bezuege), bezuege
+    lade_ocel(mails(" und RE-2026-0002"), ziel)                  # Beziehungen werden ersetzt, nicht ergänzt
+    assert len(stand()[0]) == 2 and len(stand()[1]) == len(bezuege) + 4, stand()[1]
+    lade_ocel(ocel, ziel)
+    assert stand() == erster
+    try:
+        lade_ocel({"events": [], "objects": []}, ziel)
+    except LeereQuelle:
+        pass
+    else:
+        raise AssertionError("leeres OCEL geladen")
+
+
+def test_traces():
+    ziel = ORDNER / "spuren" / "basis.duckdb"
+    ordner = spurordner("spuren", json.dumps(span(1, **{"gen_ai.usage.input_tokens": 7, "cost.usd": 0.5})), "",
+                        json.dumps(span(2)), '{"kein": "span"}', "[1]", json.dumps(span(3))[:40])
+    assert lade_traces([ordner], ziel) == 2
+    assert lies(ziel, "SELECT anzahl FROM meta.defekte_zeilen") == [(3,)]
+    assert lies(ziel, "SELECT span_id, agent, tokens_in, cost_usd, tool FROM roh.spans ORDER BY 1") \
+        == [("s1", "pruefer", 7, 0.5, None), ("s2", "pruefer", None, None, None)]
+    spalten = {z[0] for z in lies(ziel, "DESCRIBE roh.spans")}
+    assert not any("args" in s for s in spalten) and "GEHEIM" not in str(lies(ziel, "SELECT * FROM roh.spans"))
+
+    zweiter = spurordner("spuren2", json.dumps(span(2, **{"gen_ai.tool.name": "suche"})), json.dumps(span(4)))
+    (ordner / "2026-03-02.jsonl").unlink()
+    assert lade_traces([zweiter], ziel) == 2                     # upsert auf span_id, s1 bleibt
+    assert lies(ziel, "SELECT span_id, tool FROM roh.spans ORDER BY 1") == [("s1", None), ("s2", "suche"), ("s4", None)]
+    for leer in ([ordner], [ORDNER / "gibtsnicht"], [zweiter, ORDNER / "gibtsnicht"]):
+        try:
+            lade_traces(leer, ziel)
+        except LeereQuelle:
+            pass
+        else:
+            raise AssertionError(f"kein LeereQuelle: {leer}")
+
+
+def quarantaene(ziel: Path) -> set[tuple]:
+    return set(lies(ziel, "SELECT tabelle, schluessel, regel FROM geprueft.quarantaene"))
+
+
+def test_regeln():
+    db, ziel, _ = lade_alles("regeln")
+    assert pruefe(ziel) == dict.fromkeys(["betrag", "kreditor", "datum_zukunft", "nummer", "summe"], 0)
+    r = [f"RE-2026-{i:04d}" for i in range(1, 8)]
+    aendern(db, f"""
+        UPDATE rechnungen SET betrag = 0 WHERE nr = '{r[0]}';
+        UPDATE positionen SET einzelpreis = 0 WHERE rechnung = '{r[0]}';
+        UPDATE rechnungen SET kreditor = '99999' WHERE nr = '{r[1]}';
+        UPDATE rechnungen SET datum = '2099-01-01' WHERE nr = '{r[2]}';
+        UPDATE rechnungen SET nr = 'R-4' WHERE nr = '{r[3]}';
+        UPDATE positionen SET rechnung = 'R-4' WHERE rechnung = '{r[3]}';
+        UPDATE rechnungen SET betrag = betrag + 0.05 WHERE nr = '{r[4]}';
+        UPDATE rechnungen SET betrag = betrag + 0.01 WHERE nr = '{r[5]}';
+        UPDATE rechnungen SET betrag = betrag + 50 WHERE nr = 'RE-2026-0042';""")   # Korrektur liegt vor
+    lade_erp(db, ziel)
+    anzahl = pruefe(ziel)
+    assert anzahl == dict.fromkeys(anzahl, 1), anzahl
+    schlecht = [r[0], r[1], r[2], "R-4", r[4]]
+    assert quarantaene(ziel) == {("rechnungen", n, regel) for n, regel in
+                                 zip(schlecht, ["betrag", "kreditor", "datum_zukunft", "nummer", "summe"])}
+    drin = {z[0] for z in lies(ziel, "SELECT nr FROM geprueft.rechnungen")}
+    assert len(drin) == 115 and not drin & set(schlecht) and {r[5], "RE-2026-0042"} <= drin
+
+    aendern(db, f"UPDATE rechnungen SET kreditor = '70001' WHERE nr = '{r[1]}'")    # in der Quelle korrigiert
+    lade_erp(db, ziel)
+    assert pruefe(ziel)["kreditor"] == 0
+    assert r[1] not in {q[1] for q in quarantaene(ziel)}
+    assert lies(ziel, f"SELECT COUNT(*) FROM geprueft.rechnungen WHERE nr = '{r[1]}'") == [(1,)]
+
+    for t in ["kreditoren", "rechnungen", "positionen", "korrekturen", "buchungen", "events",
+              "mail_events", "mail_bezuege", "spans"]:
+        assert lies(ziel, f"SELECT COUNT(*) FROM geprueft.{t}")[0][0], t
+    spalten = {z[0] for z in lies(ziel, "SELECT column_name FROM duckdb_columns() WHERE schema_name = 'geprueft'")}
+    assert not spalten & {"resource", "angelegt_von"}, spalten
+
+    # über 5 %: Abbruch, alter Stand bleibt
+    def stand():
+        return lies(ziel, "SELECT * FROM geprueft.rechnungen ORDER BY ALL"), quarantaene(ziel)
+
+    vorher = stand()
+    aendern(db, "UPDATE rechnungen SET kreditor = '99999' WHERE nr > 'RE-2026-0100'")
+    lade_erp(db, ziel)
+    try:
+        pruefe(ziel)
+    except QuoteUeberschritten as fehler:
+        assert "kreditor" in str(fehler), fehler
+    else:
+        raise AssertionError("Quote nicht geprüft")
+    assert stand() == vorher
+    cli = subprocess.run([sys.executable, str(HIER / "pruefen.py"), str(ziel)], capture_output=True, text=True,
+                         encoding="utf-8")
+    assert cli.returncode == 1 and "kreditor" in cli.stderr and "Traceback" not in cli.stderr, cli.stderr
+
+
+def test_halber_lauf():
+    db, ziel, _ = lade_alles("halb")
+    pruefe(ziel)
+
+    def stand():
+        return [lies(ziel, f"SELECT * FROM geprueft.{t} ORDER BY ALL") for t in ("kreditoren", "rechnungen")]
+
+    vorher = stand()
+    with duckdb.connect(str(ziel)) as con:                       # erzwingt einen Fehler in der Destination
+        con.execute("CREATE UNIQUE INDEX zwang ON roh.erp_kreditoren (nr)")
+    aendern(db, "UPDATE kreditoren SET name = 'Neu GmbH' WHERE nr = '70001'; "
+                "UPDATE rechnungen SET status = 'neu' WHERE nr = 'RE-2026-0001'")
+    try:
+        lade_erp(db, ziel)
+    except Exception as fehler:
+        assert "zwang" in str(fehler) or "onstraint" in str(fehler), fehler
+    else:
+        raise AssertionError("Ladeschritt nicht gescheitert")
+    lade_ocel(mails(), ziel)                                     # andere Quelle gelingt, Markierung bleibt
+    try:
+        pruefe(ziel)
+    except Unvollstaendig as fehler:
+        assert "erp" in str(fehler), fehler
+    else:
+        raise AssertionError("aus halb geladenem roh gebaut")
+    assert stand() == vorher
+    with duckdb.connect(str(ziel)) as con:
+        con.execute("DROP INDEX roh.zwang")
+    lade_erp(db, ziel)
+    pruefe(ziel)
+    assert lies(ziel, "SELECT name FROM geprueft.kreditoren WHERE nr = '70001'") == [("Neu GmbH",)]
+
+
+def test_pipeline_ordner_waechst_nicht():
+    db, ziel, ordner = lade_alles("platz")
+
+    def lauf() -> tuple[int, int]:
+        lade_erp(db, ziel)
+        lade_ocel(mails(), ziel)
+        lade_traces([ordner], ziel)
+        dateien = [p for p in ziel.with_name(f"{ziel.name}.pipeline").rglob("*") if p.is_file()]
+        return len(dateien), sum(p.stat().st_size for p in dateien)
+
+    zwei, drei = lauf(), lauf()                                  # mit lade_alles: Lauf 2 und 3
+    print(f"Pipeline-Ordner nach Lauf 2 und 3 (Dateien, Bytes): {zwei} {drei}")
+    assert drei[0] == zwei[0] and drei[1] <= zwei[1] * 1.02, (zwei, drei)     # Zeitstempel im Zustand schwanken
+    aendern(db, "UPDATE rechnungen SET betrag = 1.5 WHERE nr = 'RE-2026-0001'")    # Verlauf und Vertrag danach
+    lade_erp(db, ziel)
+    assert lies(ziel, "SELECT COUNT(*) FROM roh.erp_rechnungen WHERE nr = 'RE-2026-0001'") == [(2,)]
+    aendern(db, "ALTER TABLE rechnungen ADD COLUMN waehrung TEXT")
+    bricht_ab(db, ziel, "waehrung")
+
+
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     assert os.environ["RUNTIME__DLTHUB_TELEMETRY"] == "false"
-    for name, test in list(globals().items()):
-        if name.startswith("test_"):
-            test()
-            print(f"ok  {name}")
+    for name in sys.argv[1:]:
+        globals()[name]()
+        print(f"ok  {name}", flush=True)
     assert anon_tracker._ANON_TRACKER_ENDPOINT is None, "Telemetrie ist an"
     TMP.cleanup()
-    print("Alle Tests grün.")

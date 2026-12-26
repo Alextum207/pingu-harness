@@ -1,12 +1,16 @@
 [project]
 name = "datenbasis"
 version = "0.1.0"
-description = "Synthetisches ERP → DuckDB mit Schemavertrag und Verlauf (dlt)"
+description = "Synthetisches ERP, Mails und Traces → DuckDB (dlt) mit Prüfregeln und Quarantäne"
 requires-python = ">=3.13"
 dependencies = [
+    "agent-guardrails",
     "dlt[duckdb]>=1.34,<1.35",
     "duckdb>=2.0,<2.1",
 ]
 
 [tool.uv]
 package = false
+
+[tool.uv.sources]
+agent-guardrails = { path = "../agent-guardrails", editable = true }

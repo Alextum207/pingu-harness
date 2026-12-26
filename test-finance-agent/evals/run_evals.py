@@ -100,6 +100,8 @@ def grade(case, result, log_lines) -> tuple[list[str], dict]:
     return errors, info
 
 
+ERGEBNIS = ROOT / "evals" / "ergebnis.json"     # Eingabe für agent_guardrails.tor
+ERGEBNIS.unlink(missing_ok=True)                # nach einem Abbruch darf kein altes Ergebnis liegen bleiben
 rows, total_usd = [], 0.0
 for case in cases:
     passes = []
@@ -133,6 +135,10 @@ for case in cases:
                      "sec": round(time.time() - t0, 1), "critical": case["critical"], "kategorie": case.get("kategorie", "–")})
         print(rows[-1], flush=True)
     case["passes"] = passes
+
+faelle = {c["id"]: {"ok": c["passes"], "critical": c["critical"], "calls": sum(r["calls"] for r in rows if r["id"] == c["id"]),
+                    "usd": sum(r["usd"] for r in rows if r["id"] == c["id"])} for c in cases}
+ERGEBNIS.write_text(json.dumps({"schema_version": 1, "modell": agent.MODEL, "k": K, "faelle": faelle}, ensure_ascii=False, indent=1), encoding="utf-8")
 
 n = len(cases)
 pass1 = sum(c["passes"][0] for c in cases) / n

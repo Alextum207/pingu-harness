@@ -1,9 +1,12 @@
 """Selbsttest Suche und Router-Absicherung ohne Model-Calls: uv run python test_search.py"""
+import json
 import tempfile
+from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 
 import rag
+from evals.run_suche import recall_at_k
 
 
 def top(*begriffe, frage=""):
@@ -99,4 +102,16 @@ geheim = lambda g: [c for c in rag.suche(["Standort", "Nordhafen", "Budget"], 20
 assert geheim(frozenset({"leitung"})) and not geheim(frozenset()) and not geheim(frozenset({"finanzen"}))
 for datei in ("index.md", "log.md"):
     assert "Nordhafen" not in (rag.BRAIN / datei).read_text(encoding="utf-8"), datei
+
+# Suchmessung: Kennzahl und Fragensatz (vor rag.CHUNKS-Tausch wiederhergestellt: echtes Bundle)
+assert recall_at_k(["a", "b"], ["b", "c"]) == 0.5
+assert recall_at_k([], ["a"]) == 0.0
+faelle = [json.loads(z) for z in (rag.ROOT / "evals/suche.jsonl").read_text(encoding="utf-8").splitlines()]
+assert len(faelle) == len({f["id"] for f in faelle}) == 60
+assert Counter(f["art"] for f in faelle) == dict.fromkeys(("wörtlich", "umschrieben", "zusammengesetzt", "ohne_treffer"), 15)
+ids = {c["id"] for c in rag.CHUNKS}
+for f in faelle:
+    assert f["quelle"] and set(f["relevant"]) <= ids, f
+    anzahl = len(f["relevant"])
+    assert anzahl == 0 if f["art"] == "ohne_treffer" else anzahl >= (2 if f["art"] == "zusammengesetzt" else 1), f
 print("ok")

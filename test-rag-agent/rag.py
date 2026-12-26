@@ -71,8 +71,12 @@ STOP = {"aber", "alle", "auch", "beim", "bitte", "brauche", "dann", "darf", "das
 STARK = 2.0  # ab diesem Score gilt ein Treffer als Beleg (z. B. zwei Suchbegriffe getroffen)
 
 
+def _tokens(text: str) -> list[str]:
+    return [w for w in re.findall(r"[a-zäöüß0-9]+", text.lower()) if len(w) >= 4 and w not in STOP]
+
+
 def _woerter(text: str) -> set[str]:
-    return {w for w in re.findall(r"[a-zäöüß0-9]+", text.lower()) if len(w) >= 4 and w not in STOP}
+    return set(_tokens(text))
 
 
 def _passt(q: str, woerter: set[str]) -> bool:

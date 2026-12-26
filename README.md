@@ -139,7 +139,9 @@ Traces live ansehen (MLflow 3.19.0, lokal, Telemetrie aus; nur Spans mit maskier
 python tools/monitor.py    # optional --port 5000 --daten <Ordner>; Standard: ~/.agent-harness/mlflow
 ```
 
-Das Skript druckt je Agent zwei `$env:OTEL_...`-Zeilen. Im Fenster des Agenten setzen, dann gehen die Traces zusätzlich zur JSONL-Datei an MLflow (Extra `agent-guardrails[otlp]`). Ohne die Zeilen bleibt alles wie bisher. Ist MLflow beim Beenden eines Laufs langsam, können dort die letzten Spans fehlen (nicht in der JSONL-Datei); Tool-Argumente gehen nie an MLflow.
+Das Skript druckt je Agent zwei `$env:OTEL_...`-Zeilen. Im Fenster des Agenten setzen, dann gehen die Traces zusätzlich zur JSONL-Datei an MLflow (Extra `agent-guardrails[otlp]`). Ohne die Zeilen bleibt alles wie bisher. Ist MLflow beim Beenden eines Laufs langsam, können dort die letzten Spans fehlen (nicht in der JSONL-Datei); Tool-Argumente gehen nie an MLflow. Nach einem frischen Serverstart kann der erste Lauf so unvollständig ankommen.
+
+Die Kosten in MLflow sind eine eigene Schätzung: im Test am 2026-12-26 (claude-cli, Haiku, 5 Läufe) rund 28 % unter `cost.usd`. Maßgeblich ist `cost.usd` aus den Traces.
 
 ## Roadmap
 

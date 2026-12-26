@@ -64,3 +64,6 @@ Format:
 - 2026-12-26 | kontext: sicherheit | projekt: packages/agent-guardrails | stärke: hinweis
   Erkenntnis: Schutz immer zusammen mit dem Nutzen messen. AgentDojo Banking (16 Aufgaben, Haiku): Angriff ohne Schutz 0 erfolgreich und 12 gelöst, mit Schutz 0 erfolgreich und nur 7 gelöst. Die pauschale Sperre nach einem Fund trifft auch die gewünschte Aktion; sie braucht einen Freigabeweg statt eines Abbruchs → `packages/agent-guardrails/evals/report-benchmarks-2026-12-26.md` (1 Lauf je Fall, ein Angriff).
   Ziel: reference (runtime-safety.md, evals.md)
+- 2026-12-26 | kontext: sicherheit | projekt: packages/agent-guardrails | stärke: hinweis
+  Erkenntnis: Erkannte Injection aus dem Text schneiden, bevor das Modell ihn liest, und danach fragen statt sperren. AgentDojo Banking (16 Aufgaben, Haiku, je 1 Lauf): unter Angriff 11 gelöst mit und ohne Schutz, mit der alten Sperre 7 gegen 12. In JSON Feld für Feld schneiden, sonst geht das ganze Tool-Ergebnis verloren → `packages/agent-guardrails/evals/report-benchmarks-2026-12-26.md`.
+  Ziel: reference (runtime-safety.md, security.md)

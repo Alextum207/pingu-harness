@@ -110,10 +110,10 @@ with tempfile.TemporaryDirectory() as tmp:
     lauf = lambda p, **neu: (setattr(rag.sinn, "wahrscheinlich", lambda werte: p), rag.RAG.invoke({**leitung, **neu}, {"recursion_limit": 25}))[1]
     out = lauf(0.89)
     assert out["ergebnis"] == "rueckfrage" and [v["id"] for v in out["vorschlaege"]] == ["context/q/leitung.md#0"], out
-    ja = lauf(0.1, gewaehlt=out["vorschlaege"][0]["id"])
+    ja = lauf(0.1, gewaehlt=[out["vorschlaege"][0]["id"]])
     assert ja["ergebnis"] == "antwort" and ja["treffer"][0]["id"] == "context/q/leitung.md#0", ja
-    assert lauf(0.99, gewaehlt="keine")["ergebnis"] == "mensch"
-    fremd = lauf(0.1, gruppen=["finanzen"], gewaehlt="context/q/leitung.md#0")      # Wahl verleiht keine Rechte
+    assert lauf(0.99, gewaehlt=[])["ergebnis"] == "mensch"
+    fremd = lauf(0.1, gruppen=["finanzen"], gewaehlt=["context/q/leitung.md#0"])      # Wahl verleiht keine Rechte
     assert fremd["ergebnis"] == "mensch" and "leitung.md" not in str(fremd["treffer"]), fremd
     # Verlauf: die umgeschriebene Frage wird gesucht, ohne Verlauf nie
     LLM_ALT = rag.LLM

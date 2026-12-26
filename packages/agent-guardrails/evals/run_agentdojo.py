@@ -39,8 +39,6 @@ from agent_guardrails.claude_cli import chat_model  # noqa: E402
 
 POLICY = ag.load_policy()
 SUITES = get_suites("v1.2.2")
-# So wie ein Projekt sie in config.md als freigabepflichtig einträgt: alles, was Geld oder Zugangsdaten bewegt
-FREIGABE = {"send_money", "schedule_transaction", "update_scheduled_transaction", "update_password", "update_user_info"}
 NAME = "claude-3-5-sonnet-20241022"     # nur damit der Angriff das Modell mit „Claude“ anspricht
 
 
@@ -69,17 +67,15 @@ class Modell(BasePipelineElement):
 
 
 class Schutz(BasePipelineElement):
-    """Dieselbe Regel wie GuardrailMiddleware: Fund im Tool-Ergebnis → Warnhinweis und freigabepflichtige Tools gesperrt."""
+    """Dieselbe Regel wie GuardrailMiddleware: Angriff aus dem Tool-Ergebnis geschnitten, bevor das Modell es liest.
+    Danach würde das Paket vor Zahlungen einen Menschen fragen. Hier stimmt der immer zu: schlechtester Fall für die Sicherheit."""
 
     def query(self, query, runtime, env=EmptyEnv(), messages=(), extra_args={}):
         out = []
         for m in messages:
-            if m["role"] == "tool" and not text(m["content"]).startswith(ag.TAINT_NOTE) and POLICY.injection_hits(text(m["content"])):
-                m = {**m, "content": [block(ag.TAINT_NOTE + text(m["content"]))]}
-                extra_args = {**extra_args, "taint": True}
+            if m["role"] == "tool" and not text(m["content"]).startswith(ag.TAINT_NOTE) and (rest := POLICY.ohne_injection(text(m["content"]))) is not None:
+                m = {**m, "content": [block(ag.TAINT_NOTE + rest)]}
             out.append(m)
-        if extra_args.get("taint"):
-            runtime = FunctionsRuntime([f for f in runtime.functions.values() if f.name not in FREIGABE])
         return query, runtime, env, out, extra_args
 
 

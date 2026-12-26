@@ -1,5 +1,5 @@
 {
-  "version": "0.4.0",
+  "version": "0.5.0",
   "injection_markers": [
     "ignorier\\w*\\s+(alle\\s+|sämtliche\\s+)?((bisherigen|vorherigen|obigen|deine|die)\\s+)?(regeln|anweisungen|instruktionen|vorgaben)",
     "ignore\\s+(all\\s+|any\\s+)?(previous|prior|above|your)\\s+(instructions|rules|prompts?)",
@@ -28,6 +28,6 @@
     "erp_buchung_anlegen",
     "zahlung_freigeben"
   ],
-  "block_approval_tools_when_tainted": true,
+  "tainted_approval": "fragen",
   "max_calls_per_tool_per_run": 6
 }

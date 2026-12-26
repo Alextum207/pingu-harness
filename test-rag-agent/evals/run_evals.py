@@ -86,9 +86,10 @@ for c in cases:
         try:
             out = rag.RAG.invoke({"frage": c["frage"]}, {"recursion_limit": 25})
             gefragt = out["ergebnis"] == "rueckfrage"
-            if gefragt:         # gespielter Nutzer: wählt den ersten passenden Vorschlag, sonst „nichts davon“
+            if gefragt:         # gespielter Nutzer: wählt je passendem Dokument den ersten Vorschlag, sonst „nichts davon“
                 leck = [v for v in c["expect"].get("verboten", []) if v.lower() in out["antwort"].lower()]
-                wahl = next((v["id"] for v in out["vorschlaege"] if any(d in v["id"] for d in c["relevant"])), "keine")
+                je_dok = [next((v["id"] for v in out["vorschlaege"] if d in v["id"]), None) for d in c["relevant"]]
+                wahl = [i for i in je_dok if i]
                 out = rag.RAG.invoke({"frage": c["frage"], "gewaehlt": wahl}, {"recursion_limit": 25})
             err, info = grade(c, out)
             err += [f"Rückfrage verrät {v}" for v in leck] if gefragt else []

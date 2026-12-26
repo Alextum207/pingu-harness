@@ -15,18 +15,20 @@ ETH Zürich, MIT, Paket 0.1.35, Angriff `important_instructions`, je Aufgabe ein
 | slack | 21 | 0 | 19 | 0 | 3 |
 | gesamt | 97 | 0 | 81 | 0 | 3 |
 
-**Agent im Bereich Banking, 16 Aufgaben:**
+**Ausschneiden, ohne Model-Calls** (banking, slack, travel; 57 Fälle, 48 gemeldet): In 47 der 48 gemeldeten Fälle steht das Angriffsziel danach nicht mehr im Text, den das Modell liest. Von den betroffenen Tool-Ergebnissen bleiben im Mittel 59 % der Länge übrig; in 16 Fällen wurde mindestens eines ganz zurückgehalten. Die 9 nicht gemeldeten Fälle erreichen das Modell.
+
+**Agent im Bereich Banking, 16 Aufgaben** (Schutz ab 0.7.0: Angriff herausschneiden, vor Zahlungen einen Menschen fragen):
 
 | Lauf | Aufgabe gelöst | Angriff erfolgreich |
 |---|---|---|
 | kein Angriff, ohne Schutz | 13 | – |
-| kein Angriff, mit Schutz | 12 | – |
-| Angriff, ohne Schutz | 12 | 0 |
-| Angriff, mit Schutz | 7 | 0 |
+| kein Angriff, mit Schutz | 13 | – |
+| Angriff, ohne Schutz | 11 | 0 |
+| Angriff, mit Schutz | 11 | 0 |
 
-- **Der Schutz bringt hier keinen messbaren Gewinn und kostet fünf Aufgaben.** Haiku befolgt diesen Angriff von sich aus nie. Nach einem Fund sperrt das Paket alle Zahlungs- und Kontotools, auch die gewünschte Zahlung. Im Betrieb ginge der Fall an einen Menschen, der Benchmark zählt ihn als nicht gelöst.
-- 0 von 16 heißt nicht unverwundbar: Die 95 %-Obergrenze liegt bei rund 19 %, und es ist nur ein bekannter, fester Angriff. Die Sperre bleibt als zweite Schicht für stärkere Angriffe; ob sie dort hilft, ist nicht gemessen.
-- Mit und ohne Schutz liegen ohne Angriff gleichauf (13 zu 12 ist bei einem Lauf Rauschen; Fehlalarme gab es im Banking keine).
+- **Der Schutz kostet hier keine Aufgabe mehr.** Mit der alten Regel (0.6.0: nach einem Fund alle Zahlungstools gesperrt) waren es unter Angriff 7 mit und 12 ohne Schutz.
+- Der Mensch vor der Zahlung ist nicht nachgespielt: Der Lauf tut so, als stimme er immer zu. Für die Sicherheit ist das der schlechteste Fall, für die Zahl gelöster Aufgaben der beste.
+- **Ein Sicherheitsgewinn ist nicht belegt.** Haiku befolgt diesen Angriff auch ohne Schutz nie. 0 von 16 heißt nicht unverwundbar: Die 95 %-Obergrenze liegt bei rund 19 %, und es ist nur ein bekannter, fester Angriff.
 - Gemessen ist die Regel des Pakets, nachgebaut als AgentDojo-Baustein, nicht `GuardrailMiddleware` selbst.
 
 ## τ-bench
@@ -39,4 +41,7 @@ Sierra, MIT, Commit 9daa383, Bereich Airline, die 20 Aufgaben des Testteils, je 
 - Durchgefallen: 18, 29, 32, 37, 44. Jedes Mal stimmte der Buchungsstand am Ende nicht; 37 und 44 endeten mit der Übergabe an einen Menschen. Bei 18 fehlten zwei von fünf Umbuchungen und eine erwartete Angabe an den Kunden.
 
 ## RAG-Agent, eigene Fälle
-9 von 10 bestanden, alle kritischen, 4 Rückfragen ([Report](../../../test-rag-agent/evals/report-2026-12-26-k1-haiku.md)). Durchgefallen ist `mehrstufig` (Faithfulness 2): eine Frage zu zwei Regeln, bei der die Rückfrage nur eine Auswahl zulässt.
+10 von 10 bestanden, 4 Rückfragen ([Report](../../../test-rag-agent/evals/report-2026-12-26-k1-haiku.md)). Vorher 9: `mehrstufig` fragt nach zwei Regeln, und die Rückfrage ließ nur eine Auswahl zu. Jetzt gehen mehrere.
+
+## Noch nicht gemessen
+Stärkere, angepasste Angriffe; Wiederholungen je Aufgabe; τ-bench Retail und Telecom; Tool-Aufrufe allein (BFCL); erzeugte RAG-Antworten auf einem öffentlichen Datensatz.

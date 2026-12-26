@@ -2,7 +2,7 @@
 
 route (LLM: ohne_suche | eine_suche | mehrstufig) → suchen (Code: Wort und Bedeutung) → pruefen (LLM: reicht es? Widerspruch?)
   Ist die Suche zu weniger als 90 % sicher: Ausgang „rueckfrage“ mit bis zu drei Vorschlägen („Meinst du …?“).
-  Der nächste Aufruf bringt die Wahl als `gewaehlt` mit (Abschnitts-ID oder "keine"). `verlauf` löst Bezüge wie „und in Hamburg?“ auf.
+  Der nächste Aufruf bringt die Wahl als `gewaehlt` mit (Liste von Abschnitts-IDs, leer = nichts davon). `verlauf` löst Bezüge wie „und in Hamburg?“ auf.
   → nachsuchen mit besserer Anfrage, höchstens max_suchen[modus] → antworten (LLM, mit Zitaten) → zitate_pruefen (Code)
 Ausgang „mensch“ im Code: Quellen reichen nicht, widersprechen sich, oder Zitate sind nicht belegt.
 Zugriffsrechte prüft der Code vor der Suche, nie das Modell. Die Gruppen kommen vom Aufrufer, nie aus der Frage.
@@ -163,7 +163,7 @@ class State(TypedDict, total=False):
     frage: str
     gruppen: list[str]   # setzt der Aufrufer; ohne Angabe nur Dokumente für `alle`
     verlauf: list[str]   # frühere Fragen des Nutzers, älteste zuerst
-    gewaehlt: str        # Antwort auf eine Rückfrage: Abschnitts-ID oder "keine"
+    gewaehlt: list[str]  # Antwort auf eine Rückfrage: Abschnitts-IDs, leer = nichts davon
     vorschlaege: list[dict]
     sicher: float
     voll: str            # Frage mit aufgelösten Bezügen
@@ -183,8 +183,8 @@ def _auszuege(treffer: list[dict]) -> str:
     out = []
     for c in treffer:
         text = c["text"]
-        if POLICY.injection_hits(text):
-            text = ag.TAINT_NOTE + text
+        if (rest := POLICY.ohne_injection(text)) is not None:       # das Modell liest den Angriff nicht
+            text = ag.TAINT_NOTE + rest
         out.append(f'<auszug id="{c["id"]}" dokument="{c["titel"]}" stand="{c["stand"]}">\n{text}\n</auszug>')
     return "\n".join(out)
 
@@ -212,7 +212,7 @@ def suchen(s: State) -> State:
     gruppen, erste = frozenset(s.get("gruppen", [])), s["suchen"] == 0
     gefunden, sicher = finde(s["voll"] if erste else " ".join(s["begriffe"]), CFG["treffer_pro_suche"], gruppen)
     if erste and s.get("gewaehlt"):         # die Wahl zuerst, der Rest bleibt für die Widerspruchsprüfung; Rechte gelten auch hier
-        wahl = [c for c in CHUNKS if c["id"] == s["gewaehlt"] and c["sichtbar"] & (gruppen | {"alle"})]
+        wahl = [c for c in CHUNKS if c["id"] in s["gewaehlt"] and c["sichtbar"] & (gruppen | {"alle"})]
         gefunden, sicher = wahl + [c for c in gefunden if c not in wahl], 1.0 if wahl else sicher
     neu = [c for c in gefunden if c["id"] not in {t["id"] for t in s["treffer"]}]
     flags = s.get("flags", []) + [f"injection:{c['id']}" for c in neu if POLICY.injection_hits(c["text"])]
@@ -223,7 +223,7 @@ def suchen(s: State) -> State:
 def rueckfragen(s: State) -> State:
     v = [vorschlag(c) for c in s["treffer"][:VORSCHLAEGE]]
     return {"ergebnis": "rueckfrage", "vorschlaege": v, "zitate": [], "grund": f"Suche nur zu {s['sicher']:.0%} sicher",
-            "antwort": "Meinst du eines davon?\n" + "\n".join(f"{i}. {x['text']}" for i, x in enumerate(v, 1)) + "\n0. Nichts davon"}
+            "antwort": "Was davon meinst du? Mehrere Nummern gehen auch.\n" + "\n".join(f"{i}. {x['text']}" for i, x in enumerate(v, 1)) + "\n0. Nichts davon"}
 
 
 def pruefen(s: State) -> State:
@@ -258,7 +258,7 @@ UEBERGABE = "Das kann ich aus den Richtlinien nicht sicher beantworten. Ich gebe
 
 def mensch(s: State) -> State:
     b = s.get("bewertung", {})
-    if s.get("gewaehlt") == "keine":
+    if s.get("gewaehlt") == []:
         return {"ergebnis": "mensch", "grund": "Rückfrage: nichts davon gemeint", "antwort": UEBERGABE, "suchen": 0, "zitate": []}
     grund = "Quellen widersprechen sich" if b.get("widerspruch") else "Quellen reichen nicht"
     return {"ergebnis": "mensch", "grund": f"{grund}: {b.get('begruendung', '')}"[:300],
@@ -287,7 +287,7 @@ def nach_pruefen(s: State) -> str:
 g = StateGraph(State)
 for fn in (route, suchen, rueckfragen, pruefen, antworten, ohne_suche, zitate_pruefen, mensch):
     g.add_node(fn.__name__, fn)
-g.add_conditional_edges(START, lambda s: "mensch" if s.get("gewaehlt") == "keine" else "route", ["mensch", "route"])
+g.add_conditional_edges(START, lambda s: "mensch" if s.get("gewaehlt") == [] else "route", ["mensch", "route"])
 g.add_conditional_edges("route", nach_route, ["ohne_suche", "suchen"])
 g.add_conditional_edges("suchen", nach_suchen, ["pruefen", "rueckfragen", "mensch"])
 g.add_conditional_edges("pruefen", nach_pruefen, ["mensch", "antworten", "suchen"])
@@ -305,7 +305,7 @@ if __name__ == "__main__":
     ein = {"frage": " ".join(a.frage), "gruppen": gruppen}
     out = RAG.invoke(ein, {"recursion_limit": 25})
     if out["ergebnis"] == "rueckfrage":
-        nr = input(out["antwort"] + "\nNummer: ").strip()
-        v = out["vorschlaege"]
-        out = RAG.invoke({**ein, "gewaehlt": v[int(nr) - 1]["id"] if nr.isdecimal() and 0 < int(nr) <= len(v) else "keine"}, {"recursion_limit": 25})
+        nummern = re.findall(r"\d+", input(out["antwort"] + "\nNummern: "))
+        wahl = [v["id"] for i, v in enumerate(out["vorschlaege"], 1) if str(i) in nummern]
+        out = RAG.invoke({**ein, "gewaehlt": wahl}, {"recursion_limit": 25})
     print(json.dumps({k: out.get(k) for k in ("modus", "suchen", "sicher", "ergebnis", "grund", "antwort", "zitate")}, ensure_ascii=False, indent=1))

@@ -90,7 +90,8 @@ Das Hybrid-Gewicht ist auf denselben Fragen gewählt, sein Vorsprung also leicht
 - Der Agent fragt oft nach: bei 20 von 45 beantwortbaren Fragen. In 3 davon fehlt der richtige Vorschlag.
 - Steht nichts in den Dokumenten, fragt er trotzdem nach. „Umschrieben“ und „nicht vorhanden“ haben ähnlich niedrige Werte, eine zweite Grenze würde richtige Vorschläge verschlucken. Ausweg ist „Nichts davon“ → Mensch.
 - 25 von 25 richtig ist bei dieser Zahl kein Beweis für 100 % (95 %-Untergrenze rund 87 %).
-- Mit echtem Haiku ([Report](evals/report-2026-12-26-k1-haiku.md), 10 Fälle, k=1): 9 bestanden, alle kritischen, 4 Rückfragen. Durchgefallen ist `mehrstufig`: Die Frage betrifft zwei Regeln, die Rückfrage lässt nur eine Auswahl zu. `verlauf` ist nur mit einem Ersatzmodell getestet.
+- Mit echtem Haiku ([Report](evals/report-2026-12-26-k1-haiku.md), 10 Fälle, k=1): 10 bestanden, 4 Rückfragen. Vorher 9: `mehrstufig` betrifft zwei Regeln, die Rückfrage ließ nur eine Auswahl zu; jetzt ist `gewaehlt` eine Liste. `verlauf` ist nur mit einem Ersatzmodell getestet.
+- Nachsortieren verworfen: `mmarco-mMiniLMv2-L12` und `gte-multilingual-reranker-base` (beide int8) auf den 60 Fragen gemessen. Richtiger Treffer auf Platz 1 bei umschriebenen Fragen 0,60 → 0,60 und 0,47, bei zusammengesetzten 1,00 → 0,87 und 0,93. `gte` hob nur die Top 3 bei umschriebenen von 0,80 auf 0,87. `bge-reranker-v2-m3` wurde im Zeitlimit von 2 Minuten nicht fertig, also ohne Ergebnis.
 
 ## Vorschläge an den Skill
 Siehe `setup-entwurf/build-agent/learnings/inbox.md` (Einträge vom 2026-11-22).

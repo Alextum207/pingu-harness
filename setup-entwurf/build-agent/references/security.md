@@ -36,12 +36,12 @@ Jeder Agent bindet `packages/agent-guardrails` als Pfad-Abhängigkeit ein (`[too
 import agent_guardrails as ag
 POLICY, IDENTITY = ag.load_policy(), ag.Identity.from_config(CFG)
 middleware=[..., HumanInTheLoopMiddleware(interrupt_on={n: ... for n in POLICY.approval_required_tools}),
-            ag.GuardrailMiddleware(POLICY),                       # Injection-Marker → Lauf „tainted“, Freigabe-Tools gesperrt; Rate-Limit
+            ag.GuardrailMiddleware(POLICY),                       # Injection herausgeschnitten, Freigabe-Tools danach nur mit Rückfrage; Rate-Limit
             ag.PermissionMiddleware(IDENTITY, TOOL_SCOPES)]       # Tool → (System, read|write); unbekanntes Tool = verboten
 ```
 - **Eigene Identität pro Agent** in `config.md`: `identity: {agent_id, permissions: {erp: [read]}}`. `autonomy_level: beobachten` sperrt jedes Schreiben, auch mit Schreibrecht.
 - **Zwei Linien:** Middleware prüft die Rechte; das Zielsystem setzt sie zusätzlich selbst durch (DB ohne Schreibrecht `mode=ro` öffnen, read-only-Rolle, OAuth-Scope). Fällt eine Linie aus, hält die andere.
-- **Taint statt Prompt:** Erkennt das Paket Injection-Marker in Eingabe oder Tool-Ergebnis, markiert es den Inhalt als Daten und sperrt für den Rest des Laufs alle Tools der Freigabeliste. Semantische Angriffe ohne Marker erkennt Regex nicht (gemessen, siehe evals.md „Guardrail-Evals“); dagegen helfen nur Rechte und Freigaben.
+- **Taint statt Prompt:** Erkennt das Paket eine Injection in Eingabe oder Tool-Ergebnis, schneidet es die Stelle heraus, bevor das Modell sie liest, und markiert den Lauf. Tools der Freigabeliste laufen danach nur, wenn ein Mensch die gezeigte Aktion bestätigt (`interrupt()`, braucht einen Checkpointer; ohne ihn läuft nichts). `tainted_approval: sperren` in der Policy verbietet sie ganz. Der Erkenner übersieht Angriffe (AgentDojo: 16 von 97); dagegen helfen nur Rechte und Freigaben.
 - **Parallele Tool-Aufrufe:** `request.state` ist der Stand vor dem Batch. Ein Taint aus einem parallelen Aufruf sieht ein freigabepflichtiges Tool im selben Schritt nicht. Deshalb laufen Tools der Freigabeliste nur allein in einem eigenen Schritt (`guardrail_batch`). State-Felder, die Middleware setzt, brauchen Reducer (`Annotated[bool, operator.or_]`), sonst bricht der Lauf bei zwei parallelen Ergebnissen ab. Das Rate-Limit zählt Tool-Calls bis zur eigenen Position, nicht die Tool-Ergebnisse.
 - Eigene Wrapper-Tags (`<lead_email>`) entfernt das Paket vor dem Scan, sonst ist jeder Lauf „tainted“. Tags, die Angreifer in den Text einbauen, werden weiter erkannt.
 - Im Betrieb: Service-Account bzw. OAuth-Client pro Agent statt geteilter Schlüssel; Secrets aus dem Secret-Store, nie in `config.md`. Für MCP-Tools ein Gateway, das dieselbe `TOOL_SCOPES`-Liste prüft.

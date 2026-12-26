@@ -23,6 +23,7 @@ from urllib.parse import urlsplit
 from langchain.agents.middleware import AgentMiddleware
 from langchain.messages import ToolMessage
 from langgraph.config import get_config
+from langgraph.errors import GraphBubbleUp
 from opentelemetry import trace
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SimpleSpanProcessor, SpanExporter, SpanExportResult
@@ -214,6 +215,8 @@ class TracingMiddleware(AgentMiddleware):
             t0 = time.perf_counter()
             try:
                 result = handler(request)
+            except GraphBubbleUp:       # Pause für eine Freigabe, kein Fehler
+                raise
             except Exception as e:
                 _fail(span, e)
                 raise

@@ -133,6 +133,14 @@ Ohne API-Key, mit Claude-Abo: `MODEL=claude-cli:haiku`. Lokal mit Ollama: `MODEL
 
 Firmendokumente einlesen: `cd company-brain && uv run python ingest.py <ordner> <quellname>`, siehe [`AGENTS.md`](company-brain/AGENTS.md).
 
+Traces live ansehen (MLflow 3.19.0, lokal, Telemetrie aus; nur Spans mit maskierten Metadaten, keine Nachrichteninhalte):
+
+```powershell
+python tools/monitor.py    # optional --port 5000 --daten <Ordner>; Standard: ~/.agent-harness/mlflow
+```
+
+Das Skript druckt je Agent zwei `$env:OTEL_...`-Zeilen. Im Fenster des Agenten setzen, dann gehen die Traces zusätzlich zur JSONL-Datei an MLflow (Extra `agent-guardrails[otlp]`). Ohne die Zeilen bleibt alles wie bisher.
+
 ## Roadmap
 
 Nächste Schritte für den Harness stehen in [`HANDOFF.md`](HANDOFF.md). Es gibt noch keine LICENSE-Datei, bis dahin gilt „alle Rechte vorbehalten“.

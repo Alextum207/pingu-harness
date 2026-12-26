@@ -129,6 +129,8 @@ def _pruefe_grenzen(grenzen: dict) -> str | None:
         w = grenzen.get(k, DRIFT.get(k))
         if isinstance(w, bool) or not isinstance(w, (int, float)) or not math.isfinite(w):
             return f"{k} muss eine Zahl sein (mit Dezimalpunkt, z. B. 0.5 oder 1.0e-4), nicht {w!r}"
+        if w < 0:
+            return f"{k} darf nicht negativ sein, nicht {w}"
         if k in ANTEILE and not 0 <= w <= 1:
             return f"{k} ist ein Anteil zwischen 0 und 1, nicht {w}"
     return None

@@ -131,7 +131,8 @@ with tempfile.TemporaryDirectory() as tmp:
     # Tippfehler und falsche Werte: klare Meldung statt Traceback oder abgeschaltetem Stopp
     for falsch in ({"bei_kosten": "stopen"}, {"bei_kosten": "Stoppen"}, {"bei_kosten": "null"}, {"max_usd_tag": '"0,5"'},
                    {"max_usd_tag": "1e-4"}, {"max_p95_s": "null"}, {"min_laeufe": "true"}, {"max_usd_tag": ".nan"},
-                   {"max_fehlerquote": 20}, {"max_fehlerquote": -0.1}, {"drift_anteil": 20}, {"drift_tokens": "viel"}):
+                   {"max_fehlerquote": 20}, {"max_fehlerquote": -0.1}, {"drift_anteil": 20}, {"drift_tokens": "viel"},
+                   {"max_usd_tag": -1}, {"max_p95_s": -1}, {"min_laeufe": -1}, {"drift_tokens": -0.5}):
         projekt(d, spans=lauf(1, usd=.6), **falsch)
         code, aus = cli(d)
         assert code == 1 and next(iter(falsch)) in aus and "Traceback" not in aus and "ALARM" not in aus, (falsch, code, aus)

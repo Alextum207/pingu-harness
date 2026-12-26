@@ -5,7 +5,7 @@
     lade_traces([Path("traces")], Path("basis.duckdb"))   # nur feste Spalten, keine Inhalte
 
 Solange eine Ladung offen ist, steht die Quelle in `meta.offen` (pruefen.py baut dann nichts).
-Ein Schreiber; Leser öffnen die Datei mit `duckdb.connect(..., read_only=True)`.
+Ein Schreiber (wird nicht erzwungen: nie zwei Läufe gleichzeitig); Leser öffnen die Datei mit `duckdb.connect(..., read_only=True)`.
 """
 import os
 import shutil
@@ -142,6 +142,8 @@ def _span(roh) -> dict | None:
         for spalte, (art, attribut) in SPAN_FELDER.items():
             wert = attribute.get(attribut) if attribut else roh.get(spalte)
             zeile[spalte] = None if wert is None else TYPEN[art](wert)
+            if art == "bigint" and wert is not None and abs(zeile[spalte]) >= 2**63:     # passt in keine Spalte
+                return None
     except (AttributeError, TypeError, ValueError, OverflowError):
         return None
     pflicht = ("trace_id", "span_id", "name", "start", "end", "status")

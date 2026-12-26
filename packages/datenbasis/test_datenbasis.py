@@ -268,9 +268,10 @@ def test_traces():
     ziel = ORDNER / "spuren" / "basis.duckdb"
     ordner = spurordner("spuren", json.dumps(span(1, **{"gen_ai.usage.input_tokens": 7, "cost.usd": 0.5})), "",
                         json.dumps(span(2)), '{"kein": "span"}', "[1]", json.dumps(span(3))[:40],
-                        json.dumps(span(5, **{"latency.ms": float("inf")})))
+                        json.dumps(span(5, **{"latency.ms": float("inf")})),
+                        json.dumps(span(6, **{"gen_ai.usage.input_tokens": 2**63})))
     assert lade_traces([ordner], ziel) == 2
-    assert lies(ziel, "SELECT anzahl FROM meta.defekte_zeilen") == [(4,)]
+    assert lies(ziel, "SELECT anzahl FROM meta.defekte_zeilen") == [(5,)]
     assert lies(ziel, "SELECT span_id, agent, tokens_in, cost_usd, tool FROM roh.spans ORDER BY 1") \
         == [("s1", "pruefer", 7, 0.5, None), ("s2", "pruefer", None, None, None)]
     spalten = {z[0] for z in lies(ziel, "DESCRIBE roh.spans")}
@@ -515,13 +516,31 @@ def test_produkte():
     assert cli.returncode == 1 and "waehrung" in cli.stderr and "Traceback" not in cli.stderr, cli.stderr
     assert stand() == vorher and fehlschlaege() == 2
 
+    # unlesbare OCEL-Datei: auch das steht im Protokoll
+    datei.write_text("{kaputt", encoding="utf-8")
+    cli = kommando(*argumente)
+    assert cli.returncode == 1 and "JSONDecodeError" in cli.stderr and "Traceback" not in cli.stderr, cli.stderr
+    assert stand() == vorher and fehlschlaege() == 3
+
     cli = kommando("--frische", "--ziel", str(ziel))
     assert cli.returncode == 0, cli.stderr
+    with duckdb.connect(str(ziel)):                              # ein Lauf hält die Datei
+        cli = kommando("--frische", "--ziel", str(ziel))
+    assert cli.returncode == 1 and "gesperrt" in cli.stderr, cli.stderr
     with duckdb.connect(str(ziel)) as con:                       # Fehlläufe danach zählen nicht als frisch
         con.execute("UPDATE produkt.laeufe SET ende = ende - INTERVAL 25 HOUR WHERE status = 'ok'")
     assert kommando("--frische", "--ziel", str(ziel)).returncode == 1
     assert kommando("--frische", "--ziel", str(ziel.with_name("fehlt.duckdb"))).returncode == 1
     assert not ziel.with_name("fehlt.duckdb").exists()
+
+    with duckdb.connect(str(ziel)) as con:                       # Protokoll nicht schreibbar: die Ursache bleibt
+        con.execute("DROP TABLE produkt.laeufe; CREATE VIEW produkt.laeufe AS SELECT 1 AS x")
+    try:
+        lauf(db, ocel, [ordner], ziel)
+    except ValueError as fehler:
+        assert "waehrung" in str(fehler), fehler
+    else:
+        raise AssertionError("kein Abbruch")
 
 
 if __name__ == "__main__":

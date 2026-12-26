@@ -4,6 +4,9 @@
     uv run python lauf.py --frische [--ziel basis.duckdb]     # Exit 1: kein erfolgreicher Lauf in 24 Stunden
 
 Jeder Lauf steht in `produkt.laeufe` (ok oder fehler). Bei Fehlern bleiben `geprueft` und `produkt` wie vorher.
+Nur ein Schreiber, nicht erzwungen: nie zwei lauf.py gleichzeitig auf dasselbe Ziel. `pruefen.py` allein baut nur
+`geprueft` neu, `produkt` bleibt vom letzten Lauf. `case_id` aus den Traces muss eine zufällige Lauf-ID sein, nie
+Nutzername oder E-Mail-Adresse (landet ungeprüft in `produkt.eval_kandidaten`).
 """
 # ponytail: ein Skript statt Orchestrierer; Dagster, sobald mehr als fünf Schritte voneinander abhängen oder Teile
 # einzeln nachgeladen werden
@@ -38,12 +41,14 @@ def _protokoll(con: duckdb.DuckDBPyConnection, lauf_id: str, start: datetime, st
                 [lauf_id, start, datetime.now(UTC), status, json.dumps(zeilen), _code_version()])
 
 
-def lauf(erp_db: Path, ocel: dict, trace_ordner: list[Path], ziel: Path) -> dict:
+def lauf(erp_db: Path, ocel: dict | Path, trace_ordner: list[Path], ziel: Path) -> dict:
     from laden import lade_erp, lade_ocel, lade_traces     # erst hier: dlt kostet Sekunden, --frische braucht es nicht
 
     ziel = Path(ziel).resolve()
     lauf_id, start, zeilen = uuid.uuid4().hex, datetime.now(UTC), {}
     try:
+        if isinstance(ocel, Path):     # Datei erst hier lesen: auch ihr Fehler gehört ins Protokoll
+            ocel = json.loads(ocel.read_text(encoding="utf-8"))
         zeilen |= lade_erp(erp_db, ziel)
         zeilen["mail_events"] = lade_ocel(ocel, ziel)
         zeilen["spans"] = lade_traces(trace_ordner, ziel)
@@ -59,10 +64,13 @@ def lauf(erp_db: Path, ocel: dict, trace_ordner: list[Path], ziel: Path) -> dict
             defekt = con.execute("SELECT anzahl FROM meta.defekte_zeilen ORDER BY geladen_am DESC LIMIT 1").fetchone()[0]
             _protokoll(con, lauf_id, start, "ok", zeilen)
             con.commit()
-    except Exception:
-        ziel.parent.mkdir(parents=True, exist_ok=True)
-        with duckdb.connect(str(ziel)) as con:     # neue Verbindung: außerhalb der verworfenen Transaktion
-            _protokoll(con, lauf_id, start, "fehler", zeilen)
+    except Exception as fehler:
+        try:
+            ziel.parent.mkdir(parents=True, exist_ok=True)
+            with duckdb.connect(str(ziel)) as con:     # neue Verbindung: außerhalb der verworfenen Transaktion
+                _protokoll(con, lauf_id, start, "fehler", zeilen)
+        except Exception as zweiter:                   # die Ursache bleibt die gemeldete Ausnahme
+            fehler.add_note(f"Fehlerprotokoll nicht geschrieben: {zweiter}")
         raise
     return {"lauf_id": lauf_id, "status": "ok", "zeilen": zeilen, "verstoesse": verstoesse, "defekte_zeilen": defekt}
 
@@ -89,9 +97,11 @@ def main() -> None:
                 sys.exit(f"Veraltet: kein erfolgreicher Lauf in den letzten 24 Stunden ({a.ziel})")
             print("Frisch.")
         else:
-            print(json.dumps(lauf(a.erp, json.loads(a.ocel.read_text(encoding="utf-8")), a.traces, a.ziel),
-                             ensure_ascii=False))
+            print(json.dumps(lauf(a.erp, a.ocel, a.traces, a.ziel), ensure_ascii=False))
     except Exception as fehler:
+        # DuckDB-Text bei Sperre (Windows, Linux); die Meldung des Betriebssystems ist lokalisiert
+        if a.frische and any(t in str(fehler) for t in ("already open", "set lock")):
+            sys.exit(f"Datei gesperrt, vermutlich läuft gerade ein Lauf; Frische nicht prüfbar ({a.ziel})")
         sys.exit(f"{type(fehler).__name__}: {fehler}")
 
 

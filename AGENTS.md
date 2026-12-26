@@ -11,6 +11,7 @@ Der **Harness** (mit Evals belegt): `build-agent`-Skill, zentrales Guardrails-Pa
 | `setup-entwurf/build-agent/` | Skill-Entwurf: Ablauf, Referenzen, Ledger, Inbox. Installiert wird erst nach Freigabe. |
 | `packages/agent-guardrails/` | Policy, Identität und Rechte, Tracing mit Event-Log-Export, Chatmodell über die Claude-CLI |
 | `packages/mail-connector/` | Postfach (.eml oder IMAP, read-only) → OCEL 2.0 JSON, pseudonymisiert, verknüpft mit Rechnung und Kreditor |
+| `packages/datenbasis/` | Synthetisches ERP → DuckDB (dlt): Schema `roh`, Schemavertrag, Verlauf (SCD2) |
 | `company-brain/` | Dokumente → OKF-v0.3-Bundle (Docling, markitdown) |
 | `test-finance-agent/` | Synthetisches ERP (SQLite, P2P-Event-Log), Recherche-Agent, Workflow, Memory, Mehrtages-Scaffold |
 | `test-rag-agent/`, `test-lead-agent/` | RAG über das Brain; Lead-Agent mit Red-Teaming |

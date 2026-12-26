@@ -3,13 +3,17 @@
 Jede Datei wird ein OKF-Konzept unter brain/context/<quelle>/<pfad>.md. Herkunft steht in `sources`,
 Erzeugung in `generated`, die Prüfsumme in `x-sha256`. Unveränderte Dateien werden übersprungen, damit
 eingetragene `verified`-Prüfungen erhalten bleiben. Gelöschte Quellen werden entfernt.
+Fehlt der Quellordner, ist er leer oder würde mehr als die Hälfte der Dokumente gelöscht, bricht der Lauf ab,
+ohne etwas zu ändern (z. B. Netzlaufwerk nicht verbunden). Gewolltes Massenlöschen: --loeschen-erlaubt.
 Danach werden brain/index.md (Bundle-Root) und brain/log.md fortgeschrieben.
 
-    uv run python ingest.py <ordner> <quellname> [<brain-ordner>]   (Standard: company-brain/brain)
+    uv run python ingest.py <ordner> <quellname> [<brain-ordner>] [--loeschen-erlaubt]   (Standard: company-brain/brain)
 """
+import argparse
 import datetime as dt
 import hashlib
 import json
+import os
 import re
 import sys
 from importlib.metadata import version
@@ -59,6 +63,17 @@ def _wanted(p: Path, src: Path) -> bool:
     return p.is_file() and not SKIP_DIRS & set(parts) and not any(x.startswith((".", "~$")) for x in parts)
 
 
+def _files(src: Path) -> list[Path]:
+    def abbrechen(e: OSError):
+        raise e  # rglob überspringt unlesbare Ordner still; ihre Dokumente gälten dann als gelöscht
+
+    files = []
+    for ordner, unterordner, namen in os.walk(src, onerror=abbrechen):
+        unterordner[:] = [d for d in unterordner if d not in SKIP_DIRS and not d.startswith((".", "~$"))]
+        files += [p for n in namen if _wanted(p := Path(ordner, n), src)]
+    return sorted(files)
+
+
 def _title(text: str, fallback: str) -> str:
     # nur echte Überschriften ("# Titel", "## Titel"), nicht "#tag"
     return next((m[1].strip() for l in text.splitlines() if (m := re.match(r"#{1,6} +(\S.*)", l))), fallback)
@@ -72,31 +87,39 @@ def _now() -> str:
     return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def ingest(src: Path, name: str, brain: Path = BRAIN, convert=None) -> dict:
+def ingest(src: Path, name: str, brain: Path = BRAIN, convert=None, max_loeschanteil: float = 0.5) -> dict:
     out_root = brain / "context" / name
+    if not src.is_dir():
+        raise FileNotFoundError(f"Kein Ordner: {src}")
+    files = _files(src)
+    if not files:
+        raise RuntimeError(f"Keine Dokumente in {src}; Brain bleibt unverändert")
+    # Löschprüfung vor dem ersten Schreiben: die Zielpfade folgen allein aus der Dateiliste
+    ziele = {f: out_root / f.relative_to(src).with_name(f.name + ".md") for f in files}
+    vorhanden = set(out_root.rglob("*.md"))
+    weg = vorhanden - set(ziele.values())
+    if vorhanden and len(weg) / len(vorhanden) > max_loeschanteil:
+        raise RuntimeError(f"{len(weg)} von {len(vorhanden)} Dokumenten würden gelöscht; Brain bleibt unverändert. "
+                           "Wenn gewollt: --loeschen-erlaubt")
     convert = convert or Converter()
-    seen: set[Path] = set()
     stats = {"neu": 0, "unverändert": 0, "gelöscht": 0, "fehler": []}
 
-    for f in sorted(p for p in src.rglob("*") if _wanted(p, src)):
+    for f, out in ziele.items():
         rel = f.relative_to(src)
-        out = out_root / rel.with_name(rel.name + ".md")
-        digest = hashlib.sha256(f.read_bytes()).hexdigest()
-        if out.exists() and f"\nx-sha256: {digest}\n" in out.read_text(encoding="utf-8").partition("\n---\n")[0] + "\n":
-            seen.add(out)
-            stats["unverändert"] += 1
-            continue
         try:
+            digest = hashlib.sha256(f.read_bytes()).hexdigest()
+            if out.exists() and f"\nx-sha256: {digest}\n" in out.read_text(encoding="utf-8").partition("\n---\n")[0] + "\n":
+                stats["unverändert"] += 1
+                continue
             text, by = convert(f)
             text = text.strip()
         except Exception as e:  # eine kaputte Datei darf den Lauf nicht abbrechen
             stats["fehler"].append(f"{rel.as_posix()}: {type(e).__name__}: {e}"[:200])
-            if out.exists():
-                seen.add(out)  # alte, gute Fassung (samt `verified`) behalten statt löschen
-            continue
+            continue  # alte, gute Fassung (samt `verified`) bleibt stehen
         modified = dt.date.fromtimestamp(f.stat().st_mtime).isoformat()
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(
+        tmp = out.with_name(out.name + ".tmp")  # erst vollständig schreiben, dann ersetzen
+        tmp.write_text(
             "---\n"
             "type: Reference\n"
             f"title: {_q(_title(text, f.name))}\n"
@@ -109,14 +132,12 @@ def ingest(src: Path, name: str, brain: Path = BRAIN, convert=None) -> dict:
             f"{text}\n",
             encoding="utf-8",
         )
-        seen.add(out)
+        os.replace(tmp, out)
         stats["neu"] += 1
 
-    if out_root.exists():
-        for old in out_root.rglob("*.md"):
-            if old not in seen:
-                old.unlink()
-                stats["gelöscht"] += 1
+    for old in weg:
+        old.unlink()
+        stats["gelöscht"] += 1
 
     write_index(brain)
     _log(brain, name, stats)
@@ -161,10 +182,16 @@ def _log(brain: Path, name: str, stats: dict) -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (3, 4):
-        sys.exit(__doc__)
-    src = Path(sys.argv[1]).resolve()
-    if not src.is_dir():
-        sys.exit(f"Kein Ordner: {src}")
-    s = ingest(src, sys.argv[2], Path(sys.argv[3]).resolve() if len(sys.argv) == 4 else BRAIN)
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("ordner", type=Path)
+    ap.add_argument("quellname")
+    ap.add_argument("brain_ordner", type=Path, nargs="?", default=BRAIN)
+    ap.add_argument("--loeschen-erlaubt", action="store_true",
+                    help="auch dann löschen, wenn mehr als die Hälfte der Dokumente wegfällt")
+    a = ap.parse_args()
+    try:
+        s = ingest(a.ordner.resolve(), a.quellname, a.brain_ordner.resolve(),
+                   max_loeschanteil=1.0 if a.loeschen_erlaubt else 0.5)
+    except (OSError, RuntimeError) as e:
+        sys.exit(str(e))
     print(json.dumps(s, ensure_ascii=False, indent=1))

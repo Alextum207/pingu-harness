@@ -115,8 +115,10 @@ class ClaudeCLIChat(BaseChatModel):
         if (forced or unlesbar) and not ((_json_object(d.get("result", "")) or {}).get("tool_calls")):   # fehlt oder unlesbar: einmal nachfragen
             d = self._call(system, prompt + '\n\nAntworte jetzt NUR mit dem JSON-Objekt {"tool_calls": [...]}.')
         text, u = d.get("result", ""), d.get("usage", {})
-        inp = u.get("input_tokens", 0) + u.get("cache_creation_input_tokens", 0) + u.get("cache_read_input_tokens", 0)
-        usage = {"input_tokens": inp, "output_tokens": u.get("output_tokens", 0), "total_tokens": inp + u.get("output_tokens", 0)}
+        read, write = u.get("cache_read_input_tokens", 0), u.get("cache_creation_input_tokens", 0)
+        inp = u.get("input_tokens", 0) + write + read
+        usage = {"input_tokens": inp, "output_tokens": u.get("output_tokens", 0), "total_tokens": inp + u.get("output_tokens", 0),
+                 "input_token_details": {"cache_read": read, "cache_creation": write}}
         if log := os.environ.get("CLAUDE_CLI_COST_LOG"):
             with open(log, "a", encoding="utf-8") as f:
                 f.write(json.dumps({"ts": time.time(), "model": list(d.get("modelUsage", {}))[:1], "usd": d.get("total_cost_usd", 0), **usage}) + "\n")

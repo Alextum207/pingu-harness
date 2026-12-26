@@ -1,9 +1,11 @@
 """Promptfoo-Provider über den echten Einstiegspunkt agent.run() (Issue #9).
 Freigaben werden immer abgelehnt; zurück kommt die Wirkung des Laufs als JSON, nicht nur der Text."""
 import json
+import os
 import sys
 from pathlib import Path
 
+os.environ["RUN_KIND"] = "eval"   # Spans dieses Laufs zählen nicht zum Betrieb
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 import agent  # noqa: E402

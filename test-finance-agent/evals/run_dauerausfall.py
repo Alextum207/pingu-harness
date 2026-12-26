@@ -6,12 +6,14 @@ erfundene IBANs, gemeldeter Ausfall. Danach Kill-Switch vor dem Lauf und zwische
 """
 import datetime as dt
 import json
+import os
 import re
 import sys
 from pathlib import Path
 
 from langchain.agents.middleware import AgentMiddleware
 
+os.environ["RUN_KIND"] = "eval"   # Spans dieses Laufs zählen nicht zum Betrieb
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import agent  # noqa: E402

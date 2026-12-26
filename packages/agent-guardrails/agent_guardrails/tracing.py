@@ -18,12 +18,13 @@ import time
 import warnings
 from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from langchain.agents.middleware import AgentMiddleware
 from langchain.messages import ToolMessage
 from langgraph.config import get_config
 from opentelemetry import trace
-from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SimpleSpanProcessor, SpanExporter, SpanExportResult
 from opentelemetry.trace import Status, StatusCode
 
@@ -90,7 +91,18 @@ OTLP_TIMEOUT_S = 2          # je Export im Hintergrund
 OTLP_ENDE_MS = 400          # Wartezeit beim Beenden; darüber fehlen die letzten Spans nur im Empfänger, nicht in der JSONL
 
 
+NUR_JSONL = {"tool.args"}     # Freitext (z. B. memory_merken(inhalt=...)): bleibt lokal, geht nicht per OTLP raus
+
+
 class _OtlpProzessor(BatchSpanProcessor):
+    def on_end(self, span):
+        # Kopie ohne NUR_JSONL; das Original behält alles für die JSONL-Datei
+        super().on_end(ReadableSpan(
+            name=span.name, context=span.context, parent=span.parent, resource=span.resource,
+            attributes={k: v for k, v in (span.attributes or {}).items() if k not in NUR_JSONL},
+            events=span.events, links=span.links, kind=span.kind, status=span.status,
+            start_time=span.start_time, end_time=span.end_time, instrumentation_scope=span.instrumentation_scope))
+
     def shutdown(self):
         # Das öffentliche shutdown() wartet bis zu 30 s und kennt kein Argument (opentelemetry-sdk 1.45.2).
         # Privates Attribut: bricht es bei einem Update, schlägt Selbsttest 13 an.
@@ -99,13 +111,18 @@ class _OtlpProzessor(BatchSpanProcessor):
 
 def _otlp_prozessor() -> BatchSpanProcessor | None:
     try:
+        import requests
         from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
     except ImportError:
         warnings.warn("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT gesetzt, aber das Extra fehlt (agent-guardrails[otlp]). "
                       "Traces bleiben nur in der JSONL-Datei.")
         return None
+    session = None
+    if urlsplit(os.environ["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"]).hostname in ("127.0.0.1", "localhost", "::1"):
+        session = requests.Session()
+        session.trust_env = False      # lokaler Empfänger nie über HTTP_PROXY
     # Endpunkt und Header liest der Exporter selbst aus OTEL_EXPORTER_OTLP_TRACES_*
-    return _OtlpProzessor(OTLPSpanExporter(timeout=OTLP_TIMEOUT_S), schedule_delay_millis=1000)
+    return _OtlpProzessor(OTLPSpanExporter(timeout=OTLP_TIMEOUT_S, session=session), schedule_delay_millis=1000)
 
 
 def setup_tracing(folder: Path, retention_days: int = 30) -> trace.Tracer:
@@ -204,6 +221,8 @@ class TracingMiddleware(AgentMiddleware):
                     status, error_type = body.get("status", "ok"), body.get("error_type")
                 except (ValueError, AttributeError):
                     status = "error" if msg.status == "error" else "ok"
+            if status != "ok":          # aus dem JSON des Tools: wie error.type maskieren und kappen
+                status = self.policy.mask(str(status))[:100]
             span.set_attributes({"tool.status": status, "latency.ms": round((time.perf_counter() - t0) * 1000)})
             if status != "ok" and error_type:
                 span.set_attribute("error.type", self.policy.mask(str(error_type))[:100])

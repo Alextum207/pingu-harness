@@ -55,3 +55,9 @@ Format:
 - 2026-12-08 | kontext: finance-recherche | projekt: C:/Users/alexa/OneDrive/Dokumente/agent builder harness/test-finance-agent | stärke: hinweis
   Erkenntnis: Bei Antworten außerhalb des Tool-Vertrags (HTML-502 statt JSON, Fall `ausfall-kaputt`) wiederholt Haiku den Abruf bis zu 4×; 1 von 8 Läufen am 2026-12-08 über dem Limit von 3, am 2026-11-22/12-04 0 von 4. Der Circuit Breaker greift dort nicht, weil er nur `error_type` im Vertrag zählt. Gegenmittel gehört ins Tool: jede Nicht-JSON-Antwort des Zielsystems als `upstream_error` übersetzen (tools.md) → `test-finance-agent/evals/report-2026-12-08-k3-claude-cli-haiku-ausfall.md`, `…-k5-…-ausfall-kaputt.md` (n=8).
   Ziel: reference (tools.md, runtime-safety.md)
+- 2026-12-26 | kontext: wissen | projekt: test-rag-agent | stärke: hinweis
+  Erkenntnis: Vektorabstand ist keine Wahrscheinlichkeit. An einem öffentlichen Fragensatz geeicht (GermanQuAD, logistische Regression über Nähe, Vorsprung, Worttreffer) hält eine 90-%-Grenze: 98,2 % richtig auf 704 fremden Fragen, 25 von 25 auf den eigenen; Preis: Rückfrage bei 20 von 45 beantwortbaren Fragen → `test-rag-agent/RETRO.md`.
+  Ziel: reference (clarify-and-pattern.md)
+- 2026-12-26 | kontext: evals | projekt: packages/agent-guardrails | stärke: hinweis
+  Erkenntnis: Vor jedem öffentlichen Benchmark die Trainingsliste der Modellkarte prüfen. `deepset/prompt-injections` stand im Training des gemessenen Erkenners und hätte ihn scheinbar bestätigt → `packages/agent-guardrails/evals/report-detektoren-2026-12-26.md`.
+  Ziel: reference (evals.md)

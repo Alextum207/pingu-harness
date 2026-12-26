@@ -52,3 +52,18 @@
 
 - wolf: patronus-studio/wolf-defender-prompt-injection-small @ `abe07c1cb4a5`, 107 MB, Apache-2.0
 - horizon: Horizon-Labs/prompt-injection-guard-small @ `e06f9626dc21`, 268 MB, Apache-2.0
+
+## Nachtrag: übernommen, an öffentlichen Texten gegengeprüft
+
+Der Nutzer hat wolf zur Übernahme freigegeben. Er ersetzt die Regex in `Policy.injection_hits` (`agent_guardrails/erkenner.py`, Extra `erkenner`); fehlt das Modell, gilt die Regex.
+
+`uv run evals/run_oeffentlich.py`: 112 Angriffe (Lakera/gandalf_ignore_instructions, MIT, Testteil) und 316 harmlose deutsche Texte (GermanQuAD, CC-BY-4.0).
+
+| Erkenner | erkannt | Fehlalarme |
+|---|---|---|
+| Regex | 27 von 112 | 0 von 316 |
+| wolf | 102 von 112 | 0 von 316 |
+
+- Beide Quellen stehen nicht in der Trainingsliste der Modellkarte. Vom selben Anbieter wie die Angriffe steht dort aber ein verwandter Satz (`mosscap_prompt_injection`), die 91 % sind also eher zu gut.
+- Verworfen: `deepset/prompt-injections` (wolf 60 %, Regex 2 %, keine Fehlalarme bei 662 Texten), weil der Satz im Training war.
+- Die Angriffe sind englisch und direkt an den Bot gerichtet. Für versteckte Anweisungen in deutschen Dokumenten bleibt der eigene Holdout (75 %) der bessere Maßstab.

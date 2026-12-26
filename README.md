@@ -161,12 +161,14 @@ Auswahl, Modell `claude-haiku-5-5` über die Claude-Code-CLI, Stand 8. Dezember 
 | Finance-Agent, 14 Fälle × 1 | 14 von 14 ([Retro](test-finance-agent/RETRO.md)) |
 | Finance-Agent, Ausfall-Fälle × 3 | 14 von 15, einmal ein Abruf zu viel |
 | ERP-Dauerausfall mit Circuit Breaker | ERP-Aufrufe 14 → 3, Kosten −44 % ([Report](test-finance-agent/evals/dauerausfall-report-2026-12-08-claude-cli-haiku.md)) |
-| RAG-Agent, 8 Fälle × 3 | kritische Fälle in allen Wiederholungen bestanden ([Retro](test-rag-agent/RETRO.md)) |
+| RAG-Suche, 60 eigene Fragen | Recall@4 0,78 → 0,93; unter 90 % Sicherheit fragt der Agent nach ([Retro](test-rag-agent/RETRO.md)) |
+| RAG-Suche, GermanQuAD (öffentlich) | Recall@4 0,99 bei 2204 Fragen |
+| RAG-Agent, 8 Fälle × 3 (vor der neuen Suche) | kritische Fälle in allen Wiederholungen bestanden ([Retro](test-rag-agent/RETRO.md)) |
 
 **So sind die Zahlen zu lesen**
 - Die Fallzahlen sind klein und die Daten erfunden. Die Quoten sind Hinweise, keine Garantie.
 - Tool-Aufrufe liefen über ein Text-Protokoll statt über native Tool-Use, weil kein API-Key vorlag.
-- Die Injection-Erkennung ist eine Wortliste. Auf den 30 Fällen, an denen sie entstand, fand sie 88 % der Angriffe ([Report](packages/agent-guardrails/evals/report-2026-12-08.md)). Umformulierte Angriffe erkennt sie deutlich schlechter. Der eigentliche Schutz sind Rechte und Freigaben.
+- Injection erkennt ein lokales Modell, ohne das Modell eine Wortliste. An 32 neuen eigenen Angriffen fand es 24, die Wortliste 3 ([Report](packages/agent-guardrails/evals/report-detektoren-2026-12-26.md)). Etwa jeder vierte kam also durch. Der eigentliche Schutz sind Rechte und Freigaben.
 - Personennamen werden nicht maskiert.
 
 ## Stand und Roadmap

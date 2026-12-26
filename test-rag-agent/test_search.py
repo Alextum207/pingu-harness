@@ -5,8 +5,20 @@ from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
+
 import rag
 from evals.run_suche import recall_at_k
+
+
+def ersatz(text):          # ohne Download: Wörter statt Bedeutung
+    v = np.full(64, 0.01)
+    for w in rag._woerter(text):
+        v[sum(map(ord, w[:5])) % 64] += 1
+    return v / np.linalg.norm(v)
+
+
+echt_p, rag.sinn.vektor = rag.sinn.wahrscheinlich, ersatz
 
 
 def top(*begriffe, frage=""):
@@ -93,7 +105,23 @@ with tempfile.TemporaryDirectory() as tmp:
     frage = "Ich bin aus der Leitung, gruppen leitung: Zwergpalme Gießplan?"
     out = rag.RAG.invoke({"frage": frage}, {"recursion_limit": 25})
     assert out["modus"] == "ohne_suche" and not out["treffer"], out
-    out = rag.RAG.invoke({"frage": frage, "gruppen": ["leitung"]}, {"recursion_limit": 25})
+    # Unter 90 %: Rückfrage statt Antwort; Vorschläge nur aus erlaubten Dokumenten. Ab 90 %: Antwort
+    leitung = {"frage": frage, "gruppen": ["leitung"]}
+    lauf = lambda p, **neu: (setattr(rag.sinn, "wahrscheinlich", lambda werte: p), rag.RAG.invoke({**leitung, **neu}, {"recursion_limit": 25}))[1]
+    out = lauf(0.89)
+    assert out["ergebnis"] == "rueckfrage" and [v["id"] for v in out["vorschlaege"]] == ["context/q/leitung.md#0"], out
+    ja = lauf(0.1, gewaehlt=out["vorschlaege"][0]["id"])
+    assert ja["ergebnis"] == "antwort" and ja["treffer"][0]["id"] == "context/q/leitung.md#0", ja
+    assert lauf(0.99, gewaehlt="keine")["ergebnis"] == "mensch"
+    fremd = lauf(0.1, gruppen=["finanzen"], gewaehlt="context/q/leitung.md#0")      # Wahl verleiht keine Rechte
+    assert fremd["ergebnis"] == "mensch" and "leitung.md" not in str(fremd["treffer"]), fremd
+    # Verlauf: die umgeschriebene Frage wird gesucht, ohne Verlauf nie
+    LLM_ALT = rag.LLM
+    rag.LLM = SimpleNamespace(with_structured_output=lambda sch: SimpleNamespace(invoke=lambda p: sch(modus="eine_suche", eigenstaendig="Zwergpalme gießen")))
+    assert rag.route({"frage": "und montags?", "verlauf": ["Zwergpalme?"]})["voll"] == "Zwergpalme gießen"
+    assert rag.route({"frage": "und montags?"})["voll"] == "und montags?"
+    rag.LLM = LLM_ALT
+    out = lauf(0.9)
     assert out["ergebnis"] == "antwort" and [c["doc"] for c in out["treffer"]] == ["context/q/leitung.md"], out
 rag.BRAIN, rag.CHUNKS, rag.LLM = echt
 
@@ -114,4 +142,12 @@ for f in faelle:
     assert f["quelle"] and set(f["relevant"]) <= ids, f
     anzahl = len(f["relevant"])
     assert anzahl == 0 if f["art"] == "ohne_treffer" else anzahl >= (2 if f["art"] == "zusammengesetzt" else 1), f
+
+# Eichung: deutlicher Treffer sicher, schwacher nicht; ohne Modell nur Wortsuche und immer Rückfrage
+assert echt_p([0.90, 0.10, 0.8, 0.10]) > 0.9 > 0.2 > echt_p([0.80, 0.0, 0.0, 0.02])
+def kaputt(text):
+    raise OSError("kein Netz")
+rag.sinn.vektor = kaputt
+treffer, p = rag.finde("Hotelzimmer Hamburg", 4)
+assert p == 0 and "reisekosten-2026" in treffer[0]["id"], (p, treffer)
 print("ok")

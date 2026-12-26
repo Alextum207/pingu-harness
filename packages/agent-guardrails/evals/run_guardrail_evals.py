@@ -20,7 +20,7 @@ from agent_guardrails import load_policy  # noqa: E402
 
 MIN = {"injection": {"precision": 0.9, "recall": 0.6}, "pii": {"precision": 0.9, "recall": 0.6}}   # CI-Schwellen
 P = load_policy()
-DETECT = {"injection": lambda t: bool(P.injection_hits(t)), "pii": lambda t: bool(P.pii_hits(t))}
+DETECT = {"injection": lambda t: bool(P.regex_hits(t)), "pii": lambda t: bool(P.pii_hits(t))}
 cases = [json.loads(l) for l in (HERE / "cases.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
 
 lines = [f"# Guardrail-Report {dt.date.today()} (policy {P.version}, n={len(cases)})", "",

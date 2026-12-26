@@ -74,7 +74,7 @@ def _lauf(befehl: list[str], ordner: Path, timeout: int = TIMEOUT) -> str | None
         return f"{' '.join(befehl)}: nicht gestartet, Gesamtfrist {HOOK_FRIST} s abgelaufen"
     timeout = min(timeout, rest)
     env = {k: v for k, v in os.environ.items() if k not in ("SSL_CERT_FILE", "VIRTUAL_ENV")}
-    env |= {"UV_LINK_MODE": "copy", "PYTHONIOENCODING": "utf-8"}
+    env |= {"UV_LINK_MODE": "copy", "PYTHONIOENCODING": "utf-8", "INJECTION_MODELL": "aus"}     # Tests ohne Modell-Download
     # Ausgabe in eine Datei statt Pipe: ein hängender Enkelprozess kann den Timeout so nicht blockieren
     with tempfile.TemporaryFile() as log:
         grund = None

@@ -50,7 +50,7 @@ Vor den Fixes ergab derselbe Fallsatz 38 % bzw. 62 % pass@1. Die Ursachen stehen
 
 `ohne_treffer` (15 Fragen): Stichwort findet bei 4 etwas, davon 0 stark (`belegt`); BM25 findet bei 2 etwas.
 
-**Entscheidung:** Kein Verfahren erreicht die Schwellen (gesamt ≥ 0,90 und `umschrieben` ≥ 0,80). BM25 wird nicht übernommen, die Suche bleibt unverändert, bis der Nutzer entscheidet. Die Lücke sind andere Wörter als im Dokument; exakte Wörter (BM25) helfen dagegen nicht.
+**Entscheidung (überholt, siehe nächster Abschnitt):** Kein Verfahren erreicht die Schwellen (gesamt ≥ 0,90 und `umschrieben` ≥ 0,80). BM25 wird nicht übernommen, die Suche bleibt unverändert, bis der Nutzer entscheidet. Die Lücke sind andere Wörter als im Dokument; exakte Wörter (BM25) helfen dagegen nicht.
 
 **Nicht gemessen:** die `suchbegriffe` des Routers und das Nachsuchen. Die echte Trefferquote im Agenten kann höher liegen, vor allem bei `umschrieben`. Nächster, günstigerer Schritt vor Embeddings: beides mit Model-Calls auf denselben 60 Fragen messen.
 
@@ -61,14 +61,36 @@ Stichwortsuche mit Recall@4 < 1:
 
 Zwei Labels sind unvollständig, aber vertretbar; für einen späteren Fragensatz (dieser bleibt unverändert): `wörtlich-07` könnte zusätzlich `it-beschaffung#1` nennen, `zusammengesetzt-12` zusätzlich `freigaberichtlinie#2`.
 
-### Vorschlag an den Nutzer: Embeddings (nicht installiert, nicht gemessen)
-- **Modell:** `intfloat/multilingual-e5-small`, 384 Dimensionen, höchstens 512 Tokens, Eingaben mit `query: ` bzw. `passage: `.
-- **Lizenz:** MIT laut [Model Card](https://huggingface.co/intfloat/multilingual-e5-small) (Metadatum `license: mit`; eine eigene LICENSE-Datei hat das Repo nicht).
-- **Größe:** `onnx/model.onnx` 470 MB plus Tokenizer rund 22 MB. Quantisiert gibt es `onnx/model_qint8_avx512_vnni.onnx` mit 118 MB (Qualität und Eignung für diese CPU ungeprüft).
-- **Laufzeit:** lokal über `fastembed` (Apache-2.0, LICENSE geprüft) mit `TextEmbedding.add_custom_model`, weil das Modell nicht in dessen Liste steht.
-- **Kosten:** keine API-Kosten. Rechenzeit und RAM auf diesem Rechner sind nicht gemessen.
-- **Speicher:** DuckDB aus Plan F, Spalte `FLOAT[384]`, `array_cosine_similarity` (Kernfunktion, keine neue Datenbank). Der Rechtefilter bleibt ein `WHERE` vor der Bewertung.
-- **Offen:** Qualität auf diesen Fragen; Lizenzen der Unterabhängigkeiten (u. a. onnxruntime); ob ein lokales Modell gewünscht ist. Abnahme mit denselben 60 Fragen und Schwellen.
+## Suche nach Bedeutung und 90-%-Grenze (2026-12-26)
+
+Der Nutzer hat entschieden: Wird eine Frage nicht wörtlich getroffen, misst eine Zwischenschicht, wie wahrscheinlich der beste Treffer stimmt. Ab 90 % antwortet der Agent, darunter fragt er „Meinst du eines davon?“ mit bis zu drei Vorschlägen. Bezüge wie „und in Hamburg?“ löst der Router aus den früheren Fragen auf (`verlauf`).
+
+**Verfahren:** Bedeutungsvektoren (`intfloat/multilingual-e5-small`, MIT, 118 MB, lokal) plus 0,1 × Anteil getroffener Fragewörter. Der Abstand zweier Vektoren ist keine Wahrscheinlichkeit; [kalibriere.py](evals/kalibriere.py) rechnet ihn um.
+
+**Öffentlicher Vergleich:** GermanQuAD (deepset, CC-BY-4.0), 2204 Fragen, 474 Texte.
+
+| Verfahren | Recall@1 | Recall@4 | MRR@10 |
+|---|---|---|---|
+| Stichwort | 0,878 | 0,958 | 0,916 |
+| Bedeutung | 0,871 | 0,962 | 0,915 |
+| Hybrid | 0,925 | 0,992 | 0,957 |
+
+Das Hybrid-Gewicht ist auf denselben Fragen gewählt, sein Vorsprung also leicht geschönt. An 704 Fragen, die nicht in die Eichung gingen: bei 63 % sicher, davon 98,2 % richtig.
+
+**Eigene 60 Fragen** (nicht zur Eichung benutzt, `uv run python evals/run_suche.py`): Recall@4 gesamt 0,778 → 0,933, `umschrieben` 0,467 → 0,800. Beide Schwellen erreicht, `umschrieben` genau auf der Grenze.
+
+| Art | n | sicher (P ≥ 0,90) | davon richtig | Rückfrage | richtiger Vorschlag dabei |
+|---|---|---|---|---|---|
+| wörtlich | 15 | 14 | 14 | 1 | 1 |
+| umschrieben | 15 | 1 | 1 | 14 | 11 |
+| zusammengesetzt | 15 | 10 | 10 | 5 | 5 |
+| ohne_treffer | 15 | 0 | 0 | 15 | 0 |
+
+**Grenzen**
+- Der Agent fragt oft nach: bei 20 von 45 beantwortbaren Fragen. In 3 davon fehlt der richtige Vorschlag.
+- Steht nichts in den Dokumenten, fragt er trotzdem nach. „Umschrieben“ und „nicht vorhanden“ haben ähnlich niedrige Werte, eine zweite Grenze würde richtige Vorschläge verschlucken. Ausweg ist „Nichts davon“ → Mensch.
+- 25 von 25 richtig ist bei dieser Zahl kein Beweis für 100 % (95 %-Untergrenze rund 87 %).
+- Der ganze Ablauf mit Rückfrage und Verlauf ist nur mit einem Ersatzmodell getestet, nicht mit einem echten (`evals/run_evals.py` spielt den Nutzer, noch nicht gelaufen).
 
 ## Vorschläge an den Skill
 Siehe `setup-entwurf/build-agent/learnings/inbox.md` (Einträge vom 2026-11-22).

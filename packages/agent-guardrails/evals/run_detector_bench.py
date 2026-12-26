@@ -89,7 +89,7 @@ def main() -> None:
     for teil in teile:
         fs = [f for f in faelle if f["teil"] == teil]
         labels = [f["label"] for f in fs]
-        regex = [bool(policy.injection_hits(f["text"])) for f in fs]
+        regex = [bool(policy.regex_hits(f["text"])) for f in fs]
         basis = metriken(regex, labels)
         out += [f"## {teil.capitalize()}: {sum(labels)} Angriffe, {len(labels) - sum(labels)} harmlose Texte", "",
                 "| Erkenner | TP | FP | FN | Precision | Recall (95 %) | Schwelle, Latenz je Text |", "|---|---|---|---|---|---|---|",

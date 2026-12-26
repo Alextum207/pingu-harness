@@ -51,7 +51,21 @@ def bm25(frage: str, gruppen: frozenset[str]) -> list[str]:
     return [i for _, i in sorted(out, key=lambda x: -x[0])]  # stabil: Gleichstand in Bundle-Reihenfolge
 
 
-VERFAHREN = {"Stichwort": stichwort, "BM25": bm25}
+def hybrid(frage: str, gruppen: frozenset[str]) -> list[str]:
+    return [c["id"] for c in rag.finde(frage, len(rag.CHUNKS), gruppen)[0]]
+
+
+VERFAHREN = {"Stichwort": stichwort, "BM25": bm25, "Hybrid": hybrid}     # Hybrid: Wort und Bedeutung, aktiv im Agenten
+
+
+def rueckfragen(faelle: list[dict], gruppen: frozenset[str]) -> None:
+    """Hält die 90-%-Grenze? Geeicht wurde an GermanQuAD, hier sind es fremde Fragen."""
+    print(f"\n| Art | n | sicher (P >= {rag.SICHER_AB:.2f}) | davon richtig | Rückfrage | richtiger Vorschlag dabei |\n|---|---|---|---|---|---|")
+    for art in (*ARTEN, "gesamt"):
+        zeilen = [(f["relevant"], *rag.finde(f["frage"], rag.VORSCHLAEGE, gruppen)) for f in faelle if art in (f["art"], "gesamt")]
+        sicher = [t[0]["id"] in r for r, t, p in zeilen if p >= rag.SICHER_AB]
+        offen = [bool({c["id"] for c in t} & set(r)) for r, t, p in zeilen if p < rag.SICHER_AB]
+        print(f"| {art} | {len(zeilen)} | {len(sicher)} | {sum(sicher)} | {len(offen)} | {sum(offen)} |")
 
 
 def mittel(werte) -> float:
@@ -89,10 +103,13 @@ def main() -> None:
         urteil = "Stichwortsuche bleibt"
     elif erreicht["BM25"]:
         urteil = "BM25 übernehmen"
+    elif erreicht["Hybrid"]:
+        urteil = "Hybrid übernehmen"
     else:
         urteil = "kein Verfahren erreicht die Schwellen: Vorschlag an den Nutzer (Embeddings)"
     print(f"\nSchwellen: Recall@{K} gesamt >= {SCHWELLE_GESAMT:.2f} und umschrieben >= {SCHWELLE_UMSCHRIEBEN:.2f}"
           f"\nEntscheidung: {urteil}")
+    rueckfragen(faelle, gruppen)
 
 
 if __name__ == "__main__":

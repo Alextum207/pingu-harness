@@ -19,7 +19,9 @@ from langchain.agents.middleware import AgentMiddleware, AgentState
 from langchain.messages import ToolMessage
 from langgraph.types import Command
 
-__version__ = "0.5.0"
+from . import erkenner
+
+__version__ = "0.6.0"
 POLICY_FILE = Path(__file__).with_name("policy.json")
 
 
@@ -33,6 +35,12 @@ class Policy:
     max_calls_per_tool_per_run: int
 
     def injection_hits(self, text: str) -> list[str]:
+        """Treffer des lokalen Modells, wenn das Extra `erkenner` installiert ist, sonst der Regex."""
+        if (modell := erkenner.treffer(text)) is not None:
+            return modell
+        return self.regex_hits(text)
+
+    def regex_hits(self, text: str) -> list[str]:
         t = normalize(text)
         return [p.pattern for p in self.injection if p.search(t)]
 

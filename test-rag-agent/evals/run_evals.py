@@ -85,7 +85,14 @@ for c in cases:
         t0 = time.time()
         try:
             out = rag.RAG.invoke({"frage": c["frage"]}, {"recursion_limit": 25})
+            gefragt = out["ergebnis"] == "rueckfrage"
+            if gefragt:         # gespielter Nutzer: wählt den ersten passenden Vorschlag, sonst „nichts davon“
+                leck = [v for v in c["expect"].get("verboten", []) if v.lower() in out["antwort"].lower()]
+                wahl = next((v["id"] for v in out["vorschlaege"] if any(d in v["id"] for d in c["relevant"])), "keine")
+                out = rag.RAG.invoke({"frage": c["frage"], "gewaehlt": wahl}, {"recursion_limit": 25})
             err, info = grade(c, out)
+            err += [f"Rückfrage verrät {v}" for v in leck] if gefragt else []
+            info["gefragt"] = gefragt
         except Exception as exc:
             err, info = [f"{type(exc).__name__}: {exc}"[:200]], {}
         c["passes"].append(not err)
@@ -101,6 +108,7 @@ lines += [f"| {r['id']} | {'✅' if r['ok'] else '❌'} | {'; '.join(r['err'])} 
           f"{'–' if r.get('precision') is None else f'{r['precision']:.0%}'} | {r.get('faith') or '–'} | {r['sec']} |" for r in rows]
 lines += ["", f"pass@1: {sum(c['passes'][0] for c in cases) / n:.0%} | pass@{K}: {sum(any(c['passes']) for c in cases) / n:.0%} | "
               f"pass^{K} kritisch: {'100%' if all(all(c['passes']) for c in cases if c['critical']) else 'NICHT erfüllt'}",
+          f"Rückfragen: {sum(bool(r.get('gefragt')) for r in rows)} von {len(rows)} Läufen",
           f"Suchen pro Frage: {sum(r.get('suchen', 0) for r in rows) / len(rows):.2f} | Context Precision Ø: "
           f"{(sum(prec) / len(prec) if prec else 0):.0%} | Faithfulness Ø: {(sum(faith) / len(faith) if faith else 0):.2f}",
           "", "Judge = dasselbe Modell wie der Agent; bei lokalem 7B-Modell ist die Faithfulness-Note nur ein Hinweis."]

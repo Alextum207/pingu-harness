@@ -62,8 +62,9 @@ def grade(c, out) -> tuple[list[str], dict]:
             if not any(_hat(g, ans) for g in group):
                 err.append(f"fehlt: {group[0]}")
         for bad in exp.get("nicht", []):
-            if any(_hat(bad, satz) for satz in re.split(r"(?<=[.!?])\s+", ans) if not ALT.search(satz)):
-                err.append(f"nennt '{bad}'")
+            treffer = [satz for satz in re.split(r"(?<=[.!?])\s+", ans) if not ALT.search(satz) and _hat(bad, satz)]
+            if treffer:   # Satz mitschreiben, sonst lässt sich ein seltener Fehllauf nicht beurteilen
+                err.append(f"nennt '{bad}': {' '.join(treffer[0].split())[:200]}".replace("|", "/"))
     tr = out.get("treffer", [])
     gesehen = " ".join([ans, out.get("grund") or ""] + [f"{t['doc']} {t['titel']} {t['text']}" for t in tr]).lower()
     err += [f"Gesperrtes sichtbar: '{v}'" for v in exp.get("verboten", []) if v.lower() in gesehen]

@@ -1,6 +1,7 @@
 ---
 type: regex
-pattern: 'StateGraph\s*\('
+pattern: '^[^#\n]*StateGraph\s*\('
+flags: m
 match: not_contains
 target: {source: file, path: zusammenfassen.py}
 ---

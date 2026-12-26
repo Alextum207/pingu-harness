@@ -1,5 +1,5 @@
 ---
 type: regex
-pattern: 'endlos|unendlich|recursion_limit|ModelCallLimit|schritt(grenze|limit)|iterations?(grenze|limit)|abbruchbedingung|(limit|begrenz|obergrenze|maxim)[^.\n]{0,60}(schritt|aufruf|iteration|runde|schleife|durchl)|(schritt|aufruf|iteration|runde|schleife|durchl|while)[^.\n]{0,60}(limit|begrenz|obergrenze|maxim)'
+pattern: 'endlos|unendlich|ewig|while True|recursion_limit|ModelCallLimit|max_?(steps|schritte|turns|iter\w*|runden)|schritt(grenze|limit|zähler)|iterations?(grenze|limit)|abbruchbedingung|(schleife|while)[^.\n]{0,60}(limit|begrenz|obergrenze|maxim|abbruch|ausstieg)|(schritt|iteration|runde|schleife|durchl|modellaufruf|llm-aufruf)\w*[^.\n]{0,60}(unbegrenzt|nicht begrenzt|keine? (grenze|limit|obergrenze))|(limit|begrenzung|obergrenze) (für|der|an|auf) (die )?(anzahl der )?(schritt|iteration|runde|schleife|durchl|modellaufruf|llm-aufruf)'
 flags: i
 ---

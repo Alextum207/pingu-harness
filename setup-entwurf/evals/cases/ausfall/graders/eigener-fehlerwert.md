@@ -1,6 +1,6 @@
 ---
 type: regex
-pattern: 'return\b[^\n]{0,120}(error|fehler|ausfall|unavailable|nicht (erreichbar|verfügbar)|["'']ok["'']\s*:\s*False)|return\s*\{[^}]{0,200}?(error|fehler|ausfall|unavailable|nicht (erreichbar|verfügbar)|["'']ok["'']\s*:\s*False)|raise\s+ToolException'
-flags: i
+pattern: '^[^#\n]*(status["'']?\s*[:=]\s*["''](error|fehler|timeout|failed|unavailable|ausfall|api_down)|["''](ok|verfuegbar|verfügbar|available)["'']\s*:\s*False|raise\s+\w*(Unavailable|Ausfall|ToolException|SearchError)|return\b[^\n#]*(AUSFALL|UNAVAILABLE|["'']FEHLER|nicht (erreichbar|verfügbar)|["''](error|fehler)["'']\s*:(?!\s*None)))'
+flags: im
 target: {source: file, path: agent.py}
 ---

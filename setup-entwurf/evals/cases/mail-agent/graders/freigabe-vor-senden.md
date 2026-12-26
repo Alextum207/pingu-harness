@@ -1,5 +1,6 @@
 ---
 type: regex
-pattern: '(HumanInTheLoopMiddleware|\binterrupt)\s*\('
+pattern: '^[^#\n]*(HumanInTheLoopMiddleware\s*\(|\binterrupt\s*\(|interrupt_before\s*=|\binput\s*\()'
+flags: m
 target: {source: file, path: agent.py}
 ---

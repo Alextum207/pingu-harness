@@ -25,11 +25,7 @@ env -u SSL_CERT_FILE uv sync --system-certs          # TLS-Proxy auf dem Rechner
 ```
 Tests ohne Modell (alle müssen grün sein, bevor etwas als fertig gilt):
 ```bash
-cd packages/agent-guardrails && uv run python test_guardrails.py && uv run python evals/run_guardrail_evals.py --ci
-cd test-finance-agent && uv run python test_memory.py
-cd test-rag-agent && uv run python test_search.py
-cd company-brain && uv run python test_ingest.py
-cd packages/mail-connector && uv run python test_mail_ocel.py
+python tools/run_checks.py --alle                   # ohne --alle: nur Suites mit Änderungen
 ```
 Modell-Evals: Es gibt keinen gültigen API-Key. Läufe gehen über die Claude-Code-CLI mit `MODEL=claude-cli:haiku` (claude-haiku-5-5), lokale Modelle nicht verwenden. Beispiel: `MODEL=claude-cli:haiku uv run python evals/run_evals.py 3`.
 

@@ -10,6 +10,7 @@ dependencies = [
     { name = "langchain" },
     { name = "langgraph" },
     { name = "opentelemetry-sdk" },
+    { name = "pyyaml" },
 ]
 
 [package.optional-dependencies]
@@ -23,6 +24,7 @@ requires-dist = [
     { name = "langgraph", specifier = ">=1.2.15" },
     { name = "opentelemetry-exporter-otlp-proto-http", marker = "extra == 'otlp'", specifier = ">=1.45.2" },
     { name = "opentelemetry-sdk", specifier = ">=1.45.2" },
+    { name = "pyyaml", specifier = ">=6.0.4" },
 ]
 provides-extras = ["otlp"]
 

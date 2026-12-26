@@ -3,6 +3,7 @@ model: anthropic:claude-haiku-5-5
 price_usd_per_mtok: {input: 0.10, output: 0.50}   # Stand 2026-10-13 aus test-lead-agent übernommen
 max_steps: 14
 budget_usd: 0.10
+monitoring: {max_usd_tag: 0.5, max_fehlerquote: 0.2, max_p95_s: 60, min_laeufe: 0, bei_kosten: stoppen}   # agent_guardrails.waechter
 eval_budget_usd: 2
 log_retention_days: 30
 personal_data: nein   # nur erfundene Firmendaten; IBANs synthetisch, werden trotzdem maskiert

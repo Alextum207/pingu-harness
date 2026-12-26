@@ -324,6 +324,24 @@ assert "cost.usd" not in spans_von([AIMessage("x", usage_metadata=usage)], price
 assert "cost.usd" not in spans_von([AIMessage("x")])["chat"]                                        # kein Verbrauch
 os.environ.pop("RUN_KIND")
 
+# Preis 0/0 (agent.py bei claude-cli und ollama): nur beim lokalen Modell ist 0 ein Wert, sonst unbekannt
+null = {"input": 0, "output": 0}
+
+
+class LokalFake(Fake):
+    model: str = "qwen2:7b"
+
+    @property
+    def _llm_type(self):
+        return "chat-ollama"
+
+
+assert "cost.usd" not in spans_von([AIMessage("x", usage_metadata=usage)], price=null)["chat"]
+c = spans_von([AIMessage("x", usage_metadata=usage, response_metadata={"cost_usd": 0.001})], price=null)["chat"]
+assert c["cost.usd"] == 0.001, c                                                # gemeldete Kosten gelten weiter
+c = spans_von([AIMessage("x", usage_metadata=usage)], price=null, model_cls=LokalFake)["chat"]
+assert c["cost.usd"] == 0 and c["gen_ai.provider.name"] == "ollama", c          # nicht "qwen2" (Ollama-Tag)
+
 leck = spans_von([tc("erp_leck", 1), AIMessage(content="ok")])["execute_tool"]
 assert leck["error.type"] == ("m***@acme.de " + "a" * 200)[:100], leck              # maskiert und gekappt, wie tool.args
 # tool.status und Status-Text stammen ebenso aus dem JSON des Tools

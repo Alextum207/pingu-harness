@@ -185,17 +185,21 @@ class TracingMiddleware(AgentMiddleware):
                                  "gen_ai.usage.output_tokens": u.get("output_tokens", 0),
                                  "latency.ms": round((time.perf_counter() - t0) * 1000),
                                  "gen_ai.response.tool_calls": ",".join(calls)})
+            local = getattr(request.model, "_llm_type", None) == "chat-ollama"
             answered = meta.get("model_name") or meta.get("model")
             if answered:
                 span.set_attribute("gen_ai.response.model", str(answered))
-            if provider := _provider(str(answered or model)):
+            # lokal immer "ollama": der Tag in "qwen2:7b" ist kein Anbieter
+            if provider := "ollama" if local else _provider(str(answered or model)):
                 span.set_attribute("gen_ai.provider.name", provider)
             details = u.get("input_token_details") or {}
             for key, attr in (("cache_read", "cache_read"), ("cache_creation", "cache_write")):
                 if details.get(key) is not None:
                     span.set_attribute(f"gen_ai.usage.{attr}.input_tokens", details[key])
-            # ohne gemeldete Kosten und ohne Preis oder Verbrauch: unbekannt, nicht 0
-            if meta.get("cost_usd") is not None or (u and {"input", "output"} <= (self.price or {}).keys()):
+            # ohne gemeldete Kosten und ohne Preis oder Verbrauch: unbekannt, nicht 0. Preis 0/0 heißt nur lokal "kostet nichts".
+            price = self.price or {}
+            priced = {"input", "output"} <= price.keys() and (local or price["input"] or price["output"])
+            if meta.get("cost_usd") is not None or (u and priced):
                 span.set_attribute("cost.usd", round(cost_usd(msgs[-1], self.price), 8))
             span.set_status(Status(StatusCode.OK))
             return response

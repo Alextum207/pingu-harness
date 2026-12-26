@@ -1,6 +1,9 @@
 """Selbsttest ohne Model-Calls: uv run python test_lernen.py"""
 import json
+import logging
 import os
+import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -8,7 +11,7 @@ from pathlib import Path
 from langchain.messages import AIMessage, HumanMessage, ToolMessage
 
 from agent_guardrails import TAINT_NOTE, load_policy
-from agent_guardrails.lernen import lies_inhalt, lies_jsonl, prune_inhalt, schreibe_inhalt
+from agent_guardrails.lernen import fallvorschlag, labels, lies_inhalt, lies_jsonl, offen, prune_inhalt, schreibe_inhalt, urteile
 
 P = load_policy()
 IBAN = "DE89 3704 0044 0532 0130 00"   # Beispiel-IBAN aus der Doku, gültige Prüfsumme
@@ -108,5 +111,90 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
     assert prune_inhalt(d, 30) == 1
     assert sorted(p.name for p in (d / "content").iterdir()) == ["abc.json", "neu.json", "notiz.txt"]
     assert prune_inhalt(d / "gibtsnicht", 30) == 0
+
+# Urteile, offene Fälle, Fallvorschlag
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
+    d = Path(t)
+    arg = dict(gruppe="g", modell="m", system="S", policy=P, personal_data="nein")
+    assert offen(d) == [] and labels(d) == {}
+    frage = [HumanMessage("Frage für Müller?"), AIMessage("", tool_calls=[{"name": "erp", "id": "1", "args": {"nr": "7"}}]),
+             ToolMessage("{}", tool_call_id="1", name="erp"), AIMessage("Antwort ≠ falsch"), HumanMessage("Und?")]
+    schreibe_inhalt(d, case_id="alt", messages=frage, **arg)
+    time.sleep(0.05)
+    sha = schreibe_inhalt(d, case_id="neu", messages=frage, **arg)
+    assert offen(d) == ["neu", "alt"]                                   # neueste zuerst
+
+    muss_abbrechen(ValueError, urteile, d, case_id="neu", urteil="schlecht")
+    muss_abbrechen(ValueError, urteile, d, case_id="neu", urteil="schlecht", fehlerart="  ")
+    muss_abbrechen(ValueError, urteile, d, case_id="neu", urteil="super")
+    muss_abbrechen(FileNotFoundError, urteile, d, case_id="fehlt", urteil="gut")
+    muss_abbrechen(ValueError, urteile, d, case_id="../x", urteil="gut")
+    assert not (d / "labels.jsonl").exists()
+
+    urteile(d, case_id="neu", urteil="unklar")
+    u = urteile(d, case_id="neu", urteil="schlecht", fehlerart="zahl", korrektur=f"richtig: {IBAN}\nanna@beispiel.de")
+    zeilen = lies_jsonl(d / "labels.jsonl")
+    assert len(zeilen) == 2 and labels(d) == {"neu": u} and zeilen[1] == u
+    assert u["sha256"] == sha and u["schema_version"] == 1 and u["rolle"] == "entwickler"
+    assert IBAN not in u["korrektur"] and "anna@beispiel.de" not in u["korrektur"] and "richtig" in u["korrektur"]
+    assert offen(d) == ["alt"]
+
+    schreibe_inhalt(d, case_id="neu", messages=[HumanMessage("anders")], **arg)    # gleiche case_id, neuer Inhalt
+    assert offen(d) == ["neu", "alt"]
+
+    assert fallvorschlag(d, "alt") == {"id": "regression-alt", "kategorie": "regression",
+                                       "question": "Frage für Müller?", "expect": {}, "critical": False}
+    schreibe_inhalt(d, case_id="stumm", messages=[AIMessage("x")], **arg)
+    muss_abbrechen(ValueError, fallvorschlag, d, "stumm")
+    muss_abbrechen(FileNotFoundError, fallvorschlag, d, "fehlt")
+    (d / "content" / "stumm.json").unlink()
+
+    # Absturz beim Anhängen: halbe letzte Zeile (auch mitten im Umlaut) verdirbt nichts
+    datei = d / "labels.jsonl"
+    for rest in (b'{"schema_ver', '{"x": "ü'.encode()[:-1]):
+        n = len(lies_jsonl(datei))
+        datei.write_bytes(datei.read_bytes() + rest)
+        urteile(d, case_id="alt", urteil="gut")
+        urteile(d, case_id="alt", urteil="gut")
+        assert len(lies_jsonl(datei)) == n + 2
+    datei.write_bytes(datei.read_bytes().rstrip(b"\n"))                 # ganzer Satz, nur der Umbruch fehlt
+    n = len(lies_jsonl(datei))
+    urteile(d, case_id="alt", urteil="gut")
+    assert len(lies_jsonl(datei)) == n + 1
+
+    # Inhalt abgelaufen: Label bleibt, kein Fehler
+    (d / "content" / "alt.json").unlink()
+    assert "alt" in labels(d) and offen(d) == ["neu"]
+
+    # kaputte und fremde Dateien: warnen und überspringen
+    for name, text in (("halb", '{"schema'), ("fremd", '{"a": 1}'), ("v9", '{"schema_version": 9}'),
+                       ("leer", '{"schema_version": 1}'), ("mit punkt.x", "{}")):
+        (d / "content" / f"{name}.json").write_text(text, encoding="utf-8")
+    warnungen = []
+    logging.getLogger("agent_guardrails.lernen").addHandler(h := logging.Handler())
+    h.emit = warnungen.append
+    assert offen(d) == ["neu"] and len(warnungen) == 5
+    for f in (d / "content").iterdir():
+        if f.stem != "neu":
+            f.unlink()
+
+    # CLI auf cp1252-Konsole: Zeichen außerhalb (≠) dürfen nicht abbrechen
+    schreibe_inhalt(d, case_id="cli", messages=frage, **arg)
+    env = {**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"}
+    lauf = subprocess.run([sys.executable, "-m", "agent_guardrails.lernen", "pruefen", str(d)], env=env, capture_output=True,
+                          input="x\ns\n\nZahl falsch\nrichtig wäre 7\n\n".encode("cp1252"), timeout=60)
+    aus = lauf.stdout.decode("cp1252")
+    assert lauf.returncode == 0, lauf.stderr.decode("cp1252", "replace")
+    for teil in ("Frage für Müller?", 'erp {"nr": "7"}', "Antwort ? falsch", '"id": "regression-cli"'):
+        assert teil in aus, (teil, aus)
+    u = labels(d)["cli"]
+    assert u["urteil"] == "schlecht" and u["fehlerart"] == "Zahl falsch" and u["korrektur"] == "richtig wäre 7"
+    assert offen(d) == ["neu"]                                          # Enter hat "neu" übersprungen
+    lauf = subprocess.run([sys.executable, "-m", "agent_guardrails.lernen", "pruefen", str(d)], env=env,
+                          capture_output=True, input=b"", timeout=60)   # EOF: sauberes Ende
+    assert lauf.returncode == 0 and b"Traceback" not in lauf.stderr
+    lauf = subprocess.run([sys.executable, "-m", "agent_guardrails.lernen", "pruefen", str(d / "gibtsnicht")],
+                          capture_output=True, timeout=60)
+    assert lauf.returncode != 0
 
 print("lernen: ok")

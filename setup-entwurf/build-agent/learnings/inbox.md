@@ -67,3 +67,6 @@ Format:
 - 2026-12-26 | kontext: sicherheit | projekt: packages/agent-guardrails | stärke: hinweis
   Erkenntnis: Erkannte Injection aus dem Text schneiden, bevor das Modell ihn liest, und danach fragen statt sperren. AgentDojo Banking (16 Aufgaben, Haiku, je 1 Lauf): unter Angriff 11 gelöst mit und ohne Schutz, mit der alten Sperre 7 gegen 12. In JSON Feld für Feld schneiden, sonst geht das ganze Tool-Ergebnis verloren → `packages/agent-guardrails/evals/report-benchmarks-2026-12-26.md`.
   Ziel: reference (runtime-safety.md, security.md)
+- 2026-12-26 | kontext: sicherheit | projekt: packages/agent-guardrails | stärke: hinweis
+  Erkenntnis: Einen Filter mit mehreren Angriffsarten prüfen und messen, ob irgendein Stück des Angriffs übrig bleibt, nicht nur der Satz mit dem Ziel. `tool_knowledge` zeigte in 0.7.0 beide Fehler (Anleitung blieb stehen, Nutzdaten weg: 7 statt 12 von 16 gelöst), `important_instructions` keinen. Nach Aufbau schneiden (Feld, Absatz, Tag-Block) statt nach Zeilen → `packages/agent-guardrails/evals/report-benchmarks-2026-12-26.md`.
+  Ziel: reference (evals.md, security.md)

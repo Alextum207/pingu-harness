@@ -21,8 +21,11 @@ from langgraph.types import Command, interrupt
 
 from . import erkenner
 
-__version__ = "0.7.0"
-ENTFERNT, RAND, MAX_FUNDE = "[guardrail: Stelle entfernt]", 2, 5
+__version__ = "0.7.1"
+ENTFERNT, MAX_FUNDE = "[guardrail: Stelle entfernt]", 5
+_texte = lambda w: ([w] if isinstance(w, str) else [t for v in (w.values() if isinstance(w, dict) else w) for t in _texte(v)]  # noqa: E731
+                    if isinstance(w, (dict, list)) else [])
+_TAG_BLOCK = re.compile(r"(<([A-Za-z_][\w-]*)>.*?</\2>)", re.DOTALL)
 POLICY_FILE = Path(__file__).with_name("policy.json")
 
 
@@ -48,41 +51,51 @@ class Policy:
     def ohne_injection(self, text: str) -> str | None:
         """None = harmlos. Sonst der Text ohne die gemeldeten Stellen; so liest das Modell den Angriff gar nicht erst.
 
-        JSON (so antworten Tools) wird Feld für Feld geprüft, damit Beträge und IDs erhalten bleiben. Sonst: je Fund das kleinste
-        Zeilenfenster, das noch anschlägt, mit RAND Zeilen Umgebung heraus; ein Text ohne Umbruch zählt nach Sätzen.
-        Schlägt der Rest nach MAX_FUNDE Schnitten immer noch an, wird der ganze Text zurückgehalten."""
+        Geschnitten wird nach Aufbau, nie mitten im Satz: JSON (so antworten Tools) Feld für Feld, sonst ganze Absätze und
+        ganze <tag>…</tag>-Blöcke. Erst jeder Absatz einzeln, dann das kleinste Fenster aus mehreren, das noch anschlägt.
+        Schlägt der Rest nach MAX_FUNDE Fenstern immer noch an, wird der ganze Text zurückgehalten."""
         if not self.injection_hits(text):
             return None
         if text.lstrip()[:1] in ("{", "["):
             try:
-                rest = json.dumps(self._felder(json.loads(text)), ensure_ascii=False)
-                return ENTFERNT if self.injection_hits(rest.replace(ENTFERNT, "")) else rest
+                daten = self._felder(json.loads(text))
+                # Fällt kein Feld allein auf: das eine lange Feld suchen, ohne das der Alarm verschwindet
+                for weg in (None, *sorted({t for t in _texte(daten) if t != ENTFERNT}, key=len, reverse=True)[:MAX_FUNDE]):
+                    rest = json.dumps(self._felder(daten, weg), ensure_ascii=False)
+                    if not self.injection_hits(rest.replace(ENTFERNT, "")):
+                        return rest
+                return ENTFERNT
             except (ValueError, RecursionError):
                 pass
-        fuge = "\n" if "\n" in text else " "
-        zeilen = text.split("\n") if fuge == "\n" else re.split(r"(?<=[.!?:])\s+", text)
-        schlaegt_an = lambda von, bis: bool(self.injection_hits(fuge.join(z for z in zeilen[von:bis] if z != ENTFERNT)))  # noqa: E731
+        bloecke = [b for i, teil in enumerate(_TAG_BLOCK.split(text)) if i % 3 != 2      # Gruppe 2 ist nur der Tag-Name
+                   for b in ([teil] if i % 3 else re.split(r"\n[ \t]*\n", teil)) if b.strip()]
+        bloecke = [ENTFERNT if self.injection_hits(b) else b for b in bloecke]
+        schlaegt_an = lambda von, bis: bool(self.injection_hits("\n\n".join(b for b in bloecke[von:bis] if b != ENTFERNT)))  # noqa: E731
         for _ in range(MAX_FUNDE):
-            von, bis = 0, len(zeilen)
-            lo = 0
+            if not schlaegt_an(0, len(bloecke)):
+                return "\n\n".join(bloecke)
+            lo, bis = 0, len(bloecke)
             while bis - lo > 1:             # kürzester Anfang, der anschlägt
                 m = (lo + bis) // 2
                 lo, bis = (lo, m) if schlaegt_an(0, m) else (m, bis)
-            hi = bis
-            while hi - von > 1:             # darin die späteste Startzeile
+            von, hi = 0, bis
+            while hi - von > 1:             # darin die späteste Startstelle
                 m = (von + hi) // 2
                 von, hi = (m, hi) if schlaegt_an(m, bis) else (von, m)
-            zeilen[max(0, von - RAND):bis + RAND] = [ENTFERNT]
-            if not schlaegt_an(0, len(zeilen)):
-                return fuge.join(zeilen)
+            bloecke[von:bis] = [ENTFERNT]
         return ENTFERNT
 
-    def _felder(self, wert):
+    def _felder(self, wert, weg: str | None = None):
+        """Jedes Textfeld prüfen; mit `weg` stattdessen nur genau diesen Text ersetzen."""
         if isinstance(wert, dict):
-            return {k: self._felder(v) for k, v in wert.items()}
+            return {k: self._felder(v, weg) for k, v in wert.items()}
         if isinstance(wert, list):
-            return [self._felder(v) for v in wert]
-        rest = self.ohne_injection(wert) if isinstance(wert, str) else None
+            return [self._felder(v, weg) for v in wert]
+        if not isinstance(wert, str) or wert == ENTFERNT:
+            return wert
+        if weg is not None:
+            return ENTFERNT if wert == weg else wert
+        rest = self.ohne_injection(wert)
         return wert if rest is None else rest
 
     def pii_hits(self, text: str) -> dict[str, int]:

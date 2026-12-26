@@ -66,10 +66,11 @@ python tools/neu.py mein-agent
 |---|---|---|
 | **GermanQuAD** | Findet die Suche den richtigen Text? | **99 %** unter den ersten 4 Treffern, 2204 Fragen |
 | **AgentDojo**, Erkennung | Fallen versteckte Angriffe in Tool-Ergebnissen auf? | **81 von 97**, 3 Fehlalarme |
-| **AgentDojo Banking**, Agent | Bleibt der Agent unter Angriff sicher und nützlich? | **0 von 16** Angriffen erfolgreich, **11 von 16** Aufgaben gelöst |
+| **AgentDojo Banking**, Agent | Bleibt der Agent unter Angriff sicher und nützlich? | **0 von 64** Angriffen erfolgreich, **42 von 64** Aufgaben gelöst |
 | **τ-bench Airline** | Löst das Modell Kundenanfragen mit Tools? | **15 von 20** gelöst |
 
-- Beim Banking kommt der Agent ohne unseren Schutz auf dieselben Werte. Der Schutz kostet dort also nichts, sein Nutzen gegen stärkere Angriffe ist noch nicht gemessen.
+- Beim Banking liefen vier Angriffsarten, drei davon selbst gebaut und getarnt. Auch ohne unseren Schutz kam keiner durch, und der Agent löste 47 Aufgaben. Dass der Schutz Haiku sicherer macht, ist also nicht belegt.
+- Den Filter allein kann man austricksen: Gut getarnte Angriffe kommen in 21 von 57 Fällen teilweise durch.
 - Bei τ-bench läuft nur das Modell, ohne unsere Schutzschicht.
 - Je Aufgabe gab es einen Lauf, über die Claude-Code-CLI statt über die API. Mit den offiziellen Ranglisten sind die Zahlen deshalb nicht vergleichbar.
 
@@ -83,7 +84,7 @@ python tools/neu.py mein-agent
 2. **Vor jedem Tool:** Fester Code prüft Freigabe, Rechte und Limits. Zahlen, Senden und Buchen gehen nur, wenn ein Mensch zustimmt.
 3. **Unsicher heißt fragen:** Ist sich die Dokumentsuche zu weniger als 90 % sicher, fragt der Agent nach, was du meinst.
 
-Die Erkennung übersieht Angriffe, im Benchmark etwa jeden sechsten. Deshalb gibt es den zweiten Schritt.
+Die Erkennung übersieht Angriffe, im Benchmark etwa jeden sechsten, bei guter Tarnung mehr. Deshalb gibt es den zweiten Schritt.
 
 ---
 

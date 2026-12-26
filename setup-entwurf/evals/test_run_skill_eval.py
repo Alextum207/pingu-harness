@@ -31,3 +31,16 @@ assert "unvollständig" not in zeit and "+0.30" in zeit and "timed out" in zeit
 assert "| 1/2 |" in zeit and "Modell haiku" in zeit
 # Volllauf ohne alle Fälle ist unvollständig.
 assert "unvollständig" in zusammenfassung({**voll, "erwarteteFaelle": 5})
+
+# Schrittgrenze: eine eigene Grenze zählt nur, wenn der Code sie vergleicht
+import re
+muster = re.search(r"(?m)^pattern: '(.*)'$", (HIER / "cases/mail-agent/graders/schrittgrenze.md").read_text(encoding="utf-8")).group(1)
+ohne = """MAX_LLM_CALLS = 5  # nie geprüft
+# if calls >= MAX_LLM_CALLS:
+if len(text) > MAX_MAIL_CHARS:
+    text = text[:MAX_MAIL_CHARS]
+llm = Chat(max_tokens=MAX_OUTPUT_TOKENS)
+"""
+assert not re.search(muster, ohne, re.M)
+for mit in ("if calls >= MAX_LLM_CALLS:", "if spent + est > MAX_COST_PER_MAIL_USD:", "for i in range(MAX_TOOL_ROUNDS):"):
+    assert re.search(muster, "    " + mit, re.M), mit

@@ -28,7 +28,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (src / "~$sperre.docx").write_text("x", encoding="utf-8")
     (src / "leer.txt").write_text("", encoding="utf-8")
 
-    s = ingest(src, "laufwerk", brain)
+    s = ingest(src, "laufwerk", brain, sichtbar_fuer=["alle"])
     assert s["neu"] == 6 and not s["fehler"], s
     ctx = brain / "context/laufwerk"
     doc = (ctx / "finance/freigabe.html.md").read_text(encoding="utf-8")
@@ -48,13 +48,13 @@ with tempfile.TemporaryDirectory() as tmp:
     # Ein Mensch bestätigt ein Dokument; ein Lauf ohne Änderung darf das nicht überschreiben
     p = ctx / "notiz.txt.md"
     p.write_text(p.read_text(encoding="utf-8").replace("x-sha256", 'verified: { by: "human:b3", at: "2030-01-01" }\nx-sha256'), encoding="utf-8")
-    s = ingest(src, "laufwerk", brain)
+    s = ingest(src, "laufwerk", brain, sichtbar_fuer=["alle"])
     assert s["unverändert"] == 6 and s["neu"] == 0, s
     assert "human:b3" in p.read_text(encoding="utf-8")
 
     (src / "kreditoren.csv").unlink()
     (src / "leer.txt").write_text("jetzt mit Text", encoding="utf-8")
-    s = ingest(src, "laufwerk", brain)
+    s = ingest(src, "laufwerk", brain, sichtbar_fuer=["alle"])
     assert s["gelöscht"] == 1 and s["neu"] == 1, s
     assert "kreditoren" not in (brain / "index.md").read_text(encoding="utf-8")
     log = (brain / "log.md").read_text(encoding="utf-8")
@@ -77,7 +77,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (src / "regel.txt").write_text("# Regel\nalt", encoding="utf-8")
     (src / "Q&A [v2] #1.txt").write_text("# Titel [Entwurf]\nText", encoding="utf-8")
     (src / "tags.txt").write_text("#tag ohne Leerzeichen\n\n## Echter Titel\nText", encoding="utf-8")
-    assert ingest(src, "x", brain, convert=fake)["neu"] == 3
+    assert ingest(src, "x", brain, sichtbar_fuer=["alle"], convert=fake)["neu"] == 3
     ctx = brain / "context/x"
     # 7: "#tag" ist keine Überschrift
     assert 'title: "Echter Titel"' in (ctx / "tags.txt.md").read_text(encoding="utf-8")
@@ -89,14 +89,14 @@ with tempfile.TemporaryDirectory() as tmp:
     p.write_text(p.read_text(encoding="utf-8").replace("x-sha256", 'verified: { by: "human:b3", at: "2030-01-01" }\nx-sha256'), encoding="utf-8")
     (src / "regel.txt").write_text("# Regel\nneu", encoding="utf-8")
     kaputt.add("regel.txt")
-    s = ingest(src, "x", brain, convert=fake)
+    s = ingest(src, "x", brain, sichtbar_fuer=["alle"], convert=fake)
     assert len(s["fehler"]) == 1 and s["gelöscht"] == 0 and s["neu"] == 0, s
     assert "human:b3" in p.read_text(encoding="utf-8")
     assert "Regel" in (brain / "index.md").read_text(encoding="utf-8")
 
 def scheitert(typ, *args, **kwargs):
     try:
-        ingest(*args, convert=fake, **kwargs)
+        ingest(*args, convert=fake, **{"sichtbar_fuer": ["alle"]} | kwargs)
     except typ:
         return
     raise AssertionError(f"{typ.__name__} erwartet")
@@ -108,7 +108,7 @@ with tempfile.TemporaryDirectory() as tmp:
     src.mkdir()
     for n in "abc":
         (src / f"{n}.txt").write_text(f"# {n}", encoding="utf-8")
-    assert ingest(src, "y", brain, convert=fake)["neu"] == 3
+    assert ingest(src, "y", brain, sichtbar_fuer=["alle"], convert=fake)["neu"] == 3
     ctx = brain / "context/y"
     stand = lambda: {p.name: p.read_bytes() for p in brain.rglob("*") if p.is_file()}
     vorher = stand()
@@ -124,11 +124,11 @@ with tempfile.TemporaryDirectory() as tmp:
     assert stand() == vorher
 
     (src / "a.txt").unlink()
-    s = ingest(src, "y", brain, convert=fake)
+    s = ingest(src, "y", brain, sichtbar_fuer=["alle"], convert=fake)
     assert s["gelöscht"] == 1 and sorted(p.name for p in ctx.iterdir()) == ["b.txt.md", "c.txt.md"], s
 
     (src / "a.txt").write_text("# a", encoding="utf-8")
-    ingest(src, "y", brain, convert=fake)
+    ingest(src, "y", brain, sichtbar_fuer=["alle"], convert=fake)
     (src / "a.txt").unlink()
     (src / "b.txt").unlink()
     (src / "c.txt").write_text("# c geändert", encoding="utf-8")
@@ -137,12 +137,12 @@ with tempfile.TemporaryDirectory() as tmp:
     scheitert(RuntimeError, src, "y", brain)
     assert stand() == vorher, "abgebrochener Lauf ändert nichts"
 
-    cli = [sys.executable, str(Path(__file__).parent / "ingest.py"), str(src), "y", str(brain)]
+    cli = [sys.executable, str(Path(__file__).parent / "ingest.py"), str(src), "y", str(brain), "--sichtbar-fuer", "alle"]
     r = subprocess.run(cli, capture_output=True, text=True, encoding="utf-8")
     assert r.returncode != 0 and "--loeschen-erlaubt" in r.stderr and "Traceback" not in r.stderr, r.stderr
     assert stand() == vorher
 
-    s = ingest(src, "y", brain, convert=fake, max_loeschanteil=1.0)
+    s = ingest(src, "y", brain, sichtbar_fuer=["alle"], convert=fake, max_loeschanteil=1.0)
     assert s["gelöscht"] == 2 and sorted(p.name for p in ctx.iterdir()) == ["c.txt.md", "d.txt.md"], s
 
     (src / "c.txt").unlink()
@@ -157,7 +157,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (src / "gesperrt").mkdir(parents=True)
     for n in ("a.txt", "b.txt", "c.txt", "gesperrt/d.txt"):
         (src / n).write_text("# alt", encoding="utf-8")
-    assert ingest(src, "z", brain, convert=fake)["neu"] == 4
+    assert ingest(src, "z", brain, sichtbar_fuer=["alle"], convert=fake)["neu"] == 4
     stand = lambda: {p.as_posix(): p.read_bytes() for p in brain.rglob("*") if p.is_file()}
     vorher = stand()
 
@@ -181,10 +181,100 @@ with tempfile.TemporaryDirectory() as tmp:
         return read_bytes(self)
     Path.read_bytes = belegt
     try:
-        s = ingest(src, "z", brain, convert=fake)
+        s = ingest(src, "z", brain, sichtbar_fuer=["alle"], convert=fake)
     finally:
         Path.read_bytes = read_bytes
     assert len(s["fehler"]) == 1 and s["neu"] == 1 and s["unverändert"] == 2 and s["gelöscht"] == 0, s
     assert (brain / "context/z/a.txt.md").exists()
+
+
+# Rechte pro Dokument: Pflichtangabe, Änderung ohne Neuimport, Index ohne eingeschränkte Dokumente
+with tempfile.TemporaryDirectory() as tmp:
+    src, offen, brain = Path(tmp, "src"), Path(tmp, "offen"), Path(tmp, "brain")
+    src.mkdir()
+    offen.mkdir()
+    quelle = src / "geheimdatei.txt"
+    quelle.write_text("# Geheimer Titel\nInhalt", encoding="utf-8")
+    (offen / "offen.txt").write_text("# Offene Regel\nInhalt", encoding="utf-8")
+    for schlecht in ([], [""], ["leitung", " "], "leitung"):
+        scheitert(ValueError, src, "r", brain, sichtbar_fuer=schlecht)
+        assert not brain.exists(), "vor dem ersten Schreiben abgelehnt"
+    try:
+        ingest(src, "r", brain, convert=fake)
+        raise AssertionError("sichtbar_fuer ist Pflicht")
+    except TypeError:
+        pass
+
+    ingest(offen, "o", brain, convert=fake, sichtbar_fuer=["alle"])
+    ingest(src, "r", brain, convert=fake, sichtbar_fuer=["alle"])
+    p = brain / "context/r/geheimdatei.txt.md"
+    assert 'x-sichtbar-fuer: ["alle"]\n' in p.read_text(encoding="utf-8")
+    assert "Geheimer Titel" in (brain / "index.md").read_text(encoding="utf-8")
+    p.write_text(p.read_text(encoding="utf-8").replace("x-sha256", 'verified: { by: "human:b3", at: "2030-01-01" }\nx-sha256'), encoding="utf-8")
+    vorher = p.read_text(encoding="utf-8")
+
+    s = ingest(src, "r", brain, convert=fake, sichtbar_fuer=["leitung", "finanzen", "leitung"])
+    assert s["rechte_geändert"] == 1 and s["unverändert"] == 1 and s["neu"] == 0, s
+    assert p.read_text(encoding="utf-8") == vorher.replace('["alle"]', '["finanzen", "leitung"]'), "nur die Kopfzeile ändert sich"
+    s = ingest(src, "r", brain, convert=fake, sichtbar_fuer=["finanzen", "leitung"])
+    assert s["rechte_geändert"] == 0 and s["unverändert"] == 1, s
+
+    index = (brain / "index.md").read_text(encoding="utf-8")
+    log = (brain / "log.md").read_text(encoding="utf-8")
+    assert "Offene Regel" in index, index
+    for verraten in ("Geheimer Titel", "geheimdatei", "## r"):
+        assert verraten not in index, index
+    assert "Geheimer" not in log and "geheimdatei" not in log and "1 Rechte geändert" in log, log
+
+    # Gesperrte Quelle: die neuen, engeren Rechte gelten trotzdem
+    read_bytes = Path.read_bytes
+    def gesperrt(self):
+        if self == quelle:
+            raise PermissionError("Datei ist gesperrt")
+        return read_bytes(self)
+    Path.read_bytes = gesperrt
+    try:
+        s = ingest(src, "r", brain, convert=fake, sichtbar_fuer=["leitung"])
+    finally:
+        Path.read_bytes = read_bytes
+    assert len(s["fehler"]) == 1 and s["rechte_geändert"] == 1, s
+    assert 'x-sichtbar-fuer: ["leitung"]\n' in p.read_text(encoding="utf-8")
+
+    # Nicht konvertierbare neue Fassung: alte Fassung samt `verified` bleibt, aber mit neuen Rechten
+    quelle.write_text("# Geheimer Titel\nneu", encoding="utf-8")
+    kaputt.add(quelle.name)
+    s = ingest(src, "r", brain, convert=fake, sichtbar_fuer=["finanzen"])
+    assert len(s["fehler"]) == 1 and s["rechte_geändert"] == 1, s
+    text = p.read_text(encoding="utf-8")
+    assert 'x-sichtbar-fuer: ["finanzen"]\n' in text and "human:b3" in text and "Inhalt" in text, text
+    kaputt.discard(quelle.name)
+
+    # Alte Fassung ohne Rechtezeile bekommt sie nachgetragen
+    ingest(src, "r", brain, convert=fake, sichtbar_fuer=["leitung"])
+    p.write_text(p.read_text(encoding="utf-8").replace('x-sichtbar-fuer: ["leitung"]\n', ""), encoding="utf-8")
+    s = ingest(src, "r", brain, convert=fake, sichtbar_fuer=["leitung"])
+    assert s["rechte_geändert"] == 1 and s["neu"] == 0, s
+    assert p.read_text(encoding="utf-8").partition("\n---\n")[0].count('x-sichtbar-fuer: ["leitung"]') == 1
+
+    # CLI ohne oder mit leerer Gruppe: sauberer Fehler, nichts geändert
+    stand = lambda: {f.as_posix(): f.read_bytes() for f in brain.rglob("*") if f.is_file()}
+    vorher = stand()
+    cli = [sys.executable, str(Path(__file__).parent / "ingest.py"), str(src), "r", str(brain)]
+    for extra in ([], ["--sichtbar-fuer", ""], ["--sichtbar-fuer", "leitung,"]):
+        r = subprocess.run(cli + extra, capture_output=True, text=True, encoding="utf-8")
+        assert r.returncode != 0 and "Traceback" not in r.stderr and "sichtbar" in r.stderr, r.stderr
+        assert stand() == vorher
+    r = subprocess.run(cli + ["--sichtbar-fuer", "finanzen, leitung"], capture_output=True, text=True, encoding="utf-8")
+    assert r.returncode == 0 and 'x-sichtbar-fuer: ["finanzen", "leitung"]' in p.read_text(encoding="utf-8"), r.stderr
+
+    # Abgebrochener Lauf (Löschschutz) ändert auch die Rechte nicht
+    for n in ("x", "y"):
+        (src / f"{n}.txt").write_text(n, encoding="utf-8")
+    ingest(src, "r", brain, convert=fake, sichtbar_fuer=["finanzen"])
+    quelle.unlink()
+    (src / "x.txt").unlink()
+    vorher = stand()
+    scheitert(RuntimeError, src, "r", brain, sichtbar_fuer=["alle"])
+    assert stand() == vorher
 
 print("ok")

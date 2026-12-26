@@ -6,6 +6,7 @@ sources:
     last_modified: 2026-11-22
 generated: { by: "company-brain/docling-2.151.1", at: "2026-11-22T17:16:54Z" }
 x-sha256: ea1dee120634a9531700d8e25cd3519b5fa994fc8c9e2c8a901cebefd238b3f1
+x-sichtbar-fuer: ["alle"]
 ---
 
 # Freigaberichtlinie Eingangsrechnungen

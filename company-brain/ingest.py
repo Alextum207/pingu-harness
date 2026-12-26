@@ -5,9 +5,14 @@ Erzeugung in `generated`, die Prüfsumme in `x-sha256`. Unveränderte Dateien we
 eingetragene `verified`-Prüfungen erhalten bleiben. Gelöschte Quellen werden entfernt.
 Fehlt der Quellordner, ist er leer oder würde mehr als die Hälfte der Dokumente gelöscht, bricht der Lauf ab,
 ohne etwas zu ändern (z. B. Netzlaufwerk nicht verbunden). Gewolltes Massenlöschen: --loeschen-erlaubt.
-Danach werden brain/index.md (Bundle-Root) und brain/log.md fortgeschrieben.
+Zugriffsrechte sind Pflicht und gelten je Lauf für alle Dokumente der Quelle, nur für Gruppen, nie für Personen.
+Sie stehen im Kopf als `x-sichtbar-fuer: ["finanzen", "leitung"]`; für alle sichtbar heißt ausdrücklich `alle`.
+Neue Rechte werden in vorhandenen Köpfen eingetragen, bevor die Quelle gelesen wird; `verified` bleibt.
+Danach werden brain/index.md (Bundle-Root, nur Dokumente für `alle`) und brain/log.md fortgeschrieben.
 
-    uv run python ingest.py <ordner> <quellname> [<brain-ordner>] [--loeschen-erlaubt]   (Standard: company-brain/brain)
+    uv run python ingest.py <ordner> <quellname> [<brain-ordner>] --sichtbar-fuer finanzen,leitung [--loeschen-erlaubt]
+
+Standard-Brain-Ordner: company-brain/brain
 """
 import argparse
 import datetime as dt
@@ -87,7 +92,32 @@ def _now() -> str:
     return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def ingest(src: Path, name: str, brain: Path = BRAIN, convert=None, max_loeschanteil: float = 0.5) -> dict:
+def _schreiben(out: Path, text: str) -> None:
+    tmp = out.with_name(out.name + ".tmp")  # erst vollständig schreiben, dann ersetzen
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, out)
+
+
+def _rechte_setzen(out: Path, zeile: str) -> bool:
+    """Ersetzt nur die Rechtezeile im Kopf einer vorhandenen Fassung. True, wenn sich etwas geändert hat."""
+    head, ende, body = out.read_text(encoding="utf-8").partition("\n---\n")
+    if not head.startswith("---\n") or not ende:
+        return False  # kein gültiger Kopf: für die Suche unsichtbar, wird unten neu erzeugt
+    alt = head.split("\n")  # nicht splitlines(): U+2028 im Dateinamen ist keine neue Kopfzeile
+    neu = [l for l in alt if not l.startswith("x-sichtbar-fuer:")] + [zeile]
+    if sorted(alt) == sorted(neu):
+        return False
+    stelle = next((i for i, l in enumerate(alt) if l.startswith("x-sichtbar-fuer:")), len(alt))
+    neu.insert(stelle, neu.pop())
+    _schreiben(out, "\n".join(neu) + ende + body)
+    return True
+
+
+def ingest(src: Path, name: str, brain: Path = BRAIN, convert=None, max_loeschanteil: float = 0.5, *,
+           sichtbar_fuer: list[str]) -> dict:
+    if isinstance(sichtbar_fuer, str) or not sichtbar_fuer or not all(g.strip() for g in sichtbar_fuer):
+        raise ValueError("sichtbar_fuer braucht mindestens eine Gruppe ohne leere Namen; für alle: alle")
+    rechte = f"x-sichtbar-fuer: {json.dumps(sorted({g.strip() for g in sichtbar_fuer}), ensure_ascii=False)}"
     out_root = brain / "context" / name
     if not src.is_dir():
         raise FileNotFoundError(f"Kein Ordner: {src}")
@@ -102,13 +132,22 @@ def ingest(src: Path, name: str, brain: Path = BRAIN, convert=None, max_loeschan
         raise RuntimeError(f"{len(weg)} von {len(vorhanden)} Dokumenten würden gelöscht; Brain bleibt unverändert. "
                            "Wenn gewollt: --loeschen-erlaubt")
     convert = convert or Converter()
-    stats = {"neu": 0, "unverändert": 0, "gelöscht": 0, "fehler": []}
+    stats = {"neu": 0, "unverändert": 0, "gelöscht": 0, "rechte_geändert": 0, "fehler": []}
+
+    # Rechte zuerst: eine gesperrte oder kaputte Quelle darf nie die alten, weiteren Rechte behalten
+    for f, out in ziele.items():
+        if out.exists():
+            try:
+                stats["rechte_geändert"] += _rechte_setzen(out, rechte)
+            except Exception as e:
+                stats["fehler"].append(f"{f.relative_to(src).as_posix()}: Rechte nicht geändert: {type(e).__name__}: {e}"[:200])
 
     for f, out in ziele.items():
         rel = f.relative_to(src)
         try:
             digest = hashlib.sha256(f.read_bytes()).hexdigest()
-            if out.exists() and f"\nx-sha256: {digest}\n" in out.read_text(encoding="utf-8").partition("\n---\n")[0] + "\n":
+            kopf = out.read_text(encoding="utf-8").partition("\n---\n")[0].split("\n") if out.exists() else []
+            if f"x-sha256: {digest}" in kopf and rechte in kopf:
                 stats["unverändert"] += 1
                 continue
             text, by = convert(f)
@@ -118,8 +157,8 @@ def ingest(src: Path, name: str, brain: Path = BRAIN, convert=None, max_loeschan
             continue  # alte, gute Fassung (samt `verified`) bleibt stehen
         modified = dt.date.fromtimestamp(f.stat().st_mtime).isoformat()
         out.parent.mkdir(parents=True, exist_ok=True)
-        tmp = out.with_name(out.name + ".tmp")  # erst vollständig schreiben, dann ersetzen
-        tmp.write_text(
+        _schreiben(
+            out,
             "---\n"
             "type: Reference\n"
             f"title: {_q(_title(text, f.name))}\n"
@@ -128,11 +167,10 @@ def ingest(src: Path, name: str, brain: Path = BRAIN, convert=None, max_loeschan
             f"    last_modified: {modified}\n"
             f"generated: {{ by: {_q(by)}, at: {_q(_now())} }}\n"
             f"x-sha256: {digest}\n"
+            f"{rechte}\n"
             "---\n\n"
             f"{text}\n",
-            encoding="utf-8",
         )
-        os.replace(tmp, out)
         stats["neu"] += 1
 
     for old in weg:
@@ -149,8 +187,20 @@ def _field(head: str, key: str) -> str:
     return json.loads(raw) if raw.startswith('"') else raw
 
 
+def _fuer_alle(head: str) -> bool:
+    zeilen = [l for l in head.split("\n") if l.startswith("x-sichtbar-fuer:")]
+    try:
+        wert = json.loads(zeilen[0].split(":", 1)[1]) if head.startswith("---\n") and len(zeilen) == 1 else None
+    except ValueError:
+        return False
+    return isinstance(wert, list) and all(isinstance(g, str) for g in wert) and "alle" in wert
+
+
 def write_index(brain: Path = BRAIN) -> None:
-    """OKF-Bundle-Root: Metadaten im Frontmatter, darunter ein Abschnitt pro Quelle mit Links."""
+    """OKF-Bundle-Root: Metadaten im Frontmatter, darunter ein Abschnitt pro Quelle mit Links.
+
+    Agenten lesen die Datei ohne Rechteprüfung, deshalb stehen nur Dokumente für `alle` darin.
+    """
     ctx = brain / "context"
     lines = [
         "---", f'okf_version: "{OKF_VERSION}"', 'title: "Company Brain"',
@@ -159,14 +209,18 @@ def write_index(brain: Path = BRAIN) -> None:
     ]
     sources = sorted(p for p in ctx.iterdir() if p.is_dir()) if ctx.exists() else []
     for s in sources:
-        lines += ["", f"## {s.name}", ""]
+        eintraege = []
         for p in sorted(s.rglob("*.md")):
-            head, _, body = p.read_text(encoding="utf-8").partition("\n---\n")
+            head, ende, body = p.read_text(encoding="utf-8").partition("\n---\n")
+            if not ende or not _fuer_alle(head):
+                continue
             words = len(body.split())
             flag = " ⚠ leer" if words == 0 else ""
             link = quote(p.relative_to(brain).as_posix())
             title = _field(head, "title")[:80].replace("[", r"\[").replace("]", r"\]")
-            lines.append(f"- [{title}]({link}) · {words} Wörter{flag} · {_field(head, 'last_modified')}")
+            eintraege.append(f"- [{title}]({link}) · {words} Wörter{flag} · {_field(head, 'last_modified')}")
+        if eintraege:  # sonst verriete schon die Überschrift eine eingeschränkte Quelle
+            lines += ["", f"## {s.name}", "", *eintraege]
     brain.mkdir(parents=True, exist_ok=True)
     (brain / "index.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -177,7 +231,7 @@ def _log(brain: Path, name: str, stats: dict) -> None:
     old = log.read_text(encoding="utf-8") if log.exists() else "# Log\n"
     day = f"## {dt.date.today().isoformat()}"
     entry = (f"- {name}: {stats['neu']} neu, {stats['unverändert']} unverändert, "
-             f"{stats['gelöscht']} gelöscht, {len(stats['fehler'])} Fehler")
+             f"{stats['gelöscht']} gelöscht, {stats['rechte_geändert']} Rechte geändert, {len(stats['fehler'])} Fehler")
     log.write_text(old.rstrip("\n") + ("\n" if day in old else f"\n\n{day}\n\n") + entry + "\n", encoding="utf-8")
 
 
@@ -186,12 +240,14 @@ if __name__ == "__main__":
     ap.add_argument("ordner", type=Path)
     ap.add_argument("quellname")
     ap.add_argument("brain_ordner", type=Path, nargs="?", default=BRAIN)
+    ap.add_argument("--sichtbar-fuer", required=True, metavar="GRUPPEN",
+                    help="Gruppen mit Zugriff, durch Komma getrennt, z. B. finanzen,leitung; für alle: alle")
     ap.add_argument("--loeschen-erlaubt", action="store_true",
                     help="auch dann löschen, wenn mehr als die Hälfte der Dokumente wegfällt")
     a = ap.parse_args()
     try:
         s = ingest(a.ordner.resolve(), a.quellname, a.brain_ordner.resolve(),
-                   max_loeschanteil=1.0 if a.loeschen_erlaubt else 0.5)
-    except (OSError, RuntimeError) as e:
+                   max_loeschanteil=1.0 if a.loeschen_erlaubt else 0.5, sichtbar_fuer=a.sichtbar_fuer.split(","))
+    except (OSError, RuntimeError, ValueError) as e:
         sys.exit(str(e))
     print(json.dumps(s, ensure_ascii=False, indent=1))

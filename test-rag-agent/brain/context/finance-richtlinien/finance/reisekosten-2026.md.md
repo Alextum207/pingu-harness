@@ -6,6 +6,7 @@ sources:
     last_modified: 2026-11-22
 generated: { by: "company-brain/markitdown-0.1.9", at: "2026-11-22T17:16:54Z" }
 x-sha256: 74a9d141df1e9c0f5360fe71c43c7166dbc0f2ae75687f07462affc443f292b1
+x-sichtbar-fuer: ["alle"]
 ---
 
 # Reisekostenrichtlinie 2026

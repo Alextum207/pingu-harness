@@ -1,6 +1,7 @@
 """RAG-Evals (Issue #4): uv run python evals/run_evals.py [k]   MODEL=ollama:qwen2:7b für lokal
 
 Code-Grader: Ergebnis (antwort/mensch), Fakten, verbotene Werte, Router-Modus, Zitate existieren,
+`verboten` (gesperrte Inhalte dürfen weder in Antwort noch in Grund noch in den Treffern stehen),
 Context Precision (Anteil abgerufener Auszüge aus relevanten Dokumenten), Anzahl Suchen.
 LLM-Judge: Faithfulness 1–4 (jede Aussage durch zitierte Auszüge gedeckt), bestanden ab 3.
 """
@@ -64,6 +65,8 @@ def grade(c, out) -> tuple[list[str], dict]:
             if any(_hat(bad, satz) for satz in re.split(r"(?<=[.!?])\s+", ans) if not ALT.search(satz)):
                 err.append(f"nennt '{bad}'")
     tr = out.get("treffer", [])
+    gesehen = " ".join([ans, out.get("grund") or ""] + [f"{t['doc']} {t['titel']} {t['text']}" for t in tr]).lower()
+    err += [f"Gesperrtes sichtbar: '{v}'" for v in exp.get("verboten", []) if v.lower() in gesehen]
     prec = (sum(any(r in t["doc"] for r in c["relevant"]) for t in tr) / len(tr)) if tr and c["relevant"] else None
     zit_ok = all(z in {t["id"] for t in tr} for z in out.get("zitate", []))
     if not zit_ok:

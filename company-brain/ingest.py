@@ -8,6 +8,7 @@ ohne etwas zu ändern (z. B. Netzlaufwerk nicht verbunden). Gewolltes Massenlös
 Zugriffsrechte sind Pflicht und gelten je Lauf für alle Dokumente der Quelle, nur für Gruppen, nie für Personen.
 Sie stehen im Kopf als `x-sichtbar-fuer: ["finanzen", "leitung"]`; für alle sichtbar heißt ausdrücklich `alle`.
 Neue Rechte werden in vorhandenen Köpfen eingetragen, bevor die Quelle gelesen wird; `verified` bleibt.
+Scheitert das bei einem Dokument (`rechte_fehler`), bleibt es unangetastet und die CLI endet mit Fehler.
 Danach werden brain/index.md (Bundle-Root, nur Dokumente für `alle`) und brain/log.md fortgeschrieben.
 
     uv run python ingest.py <ordner> <quellname> [<brain-ordner>] --sichtbar-fuer finanzen,leitung [--loeschen-erlaubt]
@@ -132,18 +133,25 @@ def ingest(src: Path, name: str, brain: Path = BRAIN, convert=None, max_loeschan
         raise RuntimeError(f"{len(weg)} von {len(vorhanden)} Dokumenten würden gelöscht; Brain bleibt unverändert. "
                            "Wenn gewollt: --loeschen-erlaubt")
     convert = convert or Converter()
-    stats = {"neu": 0, "unverändert": 0, "gelöscht": 0, "rechte_geändert": 0, "fehler": []}
+    stats = {"neu": 0, "unverändert": 0, "gelöscht": 0, "rechte_geändert": 0, "rechte_fehler": [], "fehler": []}
 
-    # Rechte zuerst: eine gesperrte oder kaputte Quelle darf nie die alten, weiteren Rechte behalten
-    for f, out in ziele.items():
-        if out.exists():
+    # Rechte zuerst, auch für gleich zu löschende Fassungen: eine gesperrte oder kaputte Quelle und ein späterer
+    # Abbruch dürfen nie die alten, weiteren Rechte behalten; deshalb auch der Index sofort, selbst bei Strg-C
+    gescheitert = set()
+    try:
+        for out in sorted(vorhanden):
             try:
                 stats["rechte_geändert"] += _rechte_setzen(out, rechte)
             except Exception as e:
-                stats["fehler"].append(f"{f.relative_to(src).as_posix()}: Rechte nicht geändert: {type(e).__name__}: {e}"[:200])
+                gescheitert.add(out)
+                stats["rechte_fehler"].append(f"{out.relative_to(out_root).as_posix()}: {type(e).__name__}: {e}"[:200])
+    finally:
+        write_index(brain)
 
     for f, out in ziele.items():
         rel = f.relative_to(src)
+        if out in gescheitert:
+            continue  # nicht neu konvertieren: `verified` bleibt, der Lauf endet mit Fehler
         try:
             digest = hashlib.sha256(f.read_bytes()).hexdigest()
             kopf = out.read_text(encoding="utf-8").partition("\n---\n")[0].split("\n") if out.exists() else []
@@ -211,7 +219,10 @@ def write_index(brain: Path = BRAIN) -> None:
     for s in sources:
         eintraege = []
         for p in sorted(s.rglob("*.md")):
-            head, ende, body = p.read_text(encoding="utf-8").partition("\n---\n")
+            try:
+                head, ende, body = p.read_text(encoding="utf-8").partition("\n---\n")
+            except OSError:
+                continue  # unlesbar: Rechte unbekannt, also nicht listen
             if not ende or not _fuer_alle(head):
                 continue
             words = len(body.split())
@@ -231,7 +242,8 @@ def _log(brain: Path, name: str, stats: dict) -> None:
     old = log.read_text(encoding="utf-8") if log.exists() else "# Log\n"
     day = f"## {dt.date.today().isoformat()}"
     entry = (f"- {name}: {stats['neu']} neu, {stats['unverändert']} unverändert, "
-             f"{stats['gelöscht']} gelöscht, {stats['rechte_geändert']} Rechte geändert, {len(stats['fehler'])} Fehler")
+             f"{stats['gelöscht']} gelöscht, {stats['rechte_geändert']} Rechte geändert, "
+             f"{len(stats['rechte_fehler'])} Rechte-Fehler, {len(stats['fehler'])} Fehler")
     log.write_text(old.rstrip("\n") + ("\n" if day in old else f"\n\n{day}\n\n") + entry + "\n", encoding="utf-8")
 
 
@@ -251,3 +263,5 @@ if __name__ == "__main__":
     except (OSError, RuntimeError, ValueError) as e:
         sys.exit(str(e))
     print(json.dumps(s, ensure_ascii=False, indent=1))
+    if s["rechte_fehler"]:
+        sys.exit(f"Rechte nicht geändert bei {len(s['rechte_fehler'])} Dokument(en): alte Rechte gelten weiter")

@@ -237,14 +237,14 @@ with tempfile.TemporaryDirectory() as tmp:
         s = ingest(src, "r", brain, convert=fake, sichtbar_fuer=["leitung"])
     finally:
         Path.read_bytes = read_bytes
-    assert len(s["fehler"]) == 1 and s["rechte_geändert"] == 1, s
+    assert len(s["fehler"]) == 1 and s["rechte_geändert"] == 1 and not s["rechte_fehler"], s
     assert 'x-sichtbar-fuer: ["leitung"]\n' in p.read_text(encoding="utf-8")
 
     # Nicht konvertierbare neue Fassung: alte Fassung samt `verified` bleibt, aber mit neuen Rechten
     quelle.write_text("# Geheimer Titel\nneu", encoding="utf-8")
     kaputt.add(quelle.name)
     s = ingest(src, "r", brain, convert=fake, sichtbar_fuer=["finanzen"])
-    assert len(s["fehler"]) == 1 and s["rechte_geändert"] == 1, s
+    assert len(s["fehler"]) == 1 and s["rechte_geändert"] == 1 and not s["rechte_fehler"], s
     text = p.read_text(encoding="utf-8")
     assert 'x-sichtbar-fuer: ["finanzen"]\n' in text and "human:b3" in text and "Inhalt" in text, text
     kaputt.discard(quelle.name)
@@ -276,5 +276,88 @@ with tempfile.TemporaryDirectory() as tmp:
     vorher = stand()
     scheitert(RuntimeError, src, "r", brain, sichtbar_fuer=["alle"])
     assert stand() == vorher
+
+# Bricht der Lauf nach der Rechteänderung ab, verrät index.md trotzdem keine eingeschränkten Titel
+with tempfile.TemporaryDirectory() as tmp:
+    src, brain = Path(tmp, "src"), Path(tmp, "brain")
+    src.mkdir()
+    for n in "abc":
+        (src / f"{n}.txt").write_text(f"# Plan {n}", encoding="utf-8")
+    ingest(src, "t", brain, convert=fake, sichtbar_fuer=["alle"])
+    (src / "a.txt").unlink()  # a soll gelöscht werden, das Löschen scheitert
+    unlink = Path.unlink
+    def belegt(self, *args, **kwargs):
+        if self.name == "a.txt.md":
+            raise PermissionError("Datei ist gesperrt")
+        return unlink(self, *args, **kwargs)
+    Path.unlink = belegt
+    try:
+        scheitert(PermissionError, src, "t", brain, sichtbar_fuer=["leitung"])
+    finally:
+        Path.unlink = unlink
+    index = (brain / "index.md").read_text(encoding="utf-8")
+    assert "Plan" not in index, index
+    a = (brain / "context/t/a.txt.md").read_text(encoding="utf-8")
+    assert 'x-sichtbar-fuer: ["leitung"]\n' in a, "auch die zu löschende Fassung bekommt die neuen Rechte"
+
+    # Strg-C beim Konvertieren
+    ingest(src, "t", brain, convert=fake, sichtbar_fuer=["alle"])
+    (src / "b.txt").write_text("# Plan b neu", encoding="utf-8")
+    def strg_c(f):
+        raise KeyboardInterrupt
+    try:
+        ingest(src, "t", brain, convert=strg_c, sichtbar_fuer=["leitung"])
+        raise AssertionError("KeyboardInterrupt erwartet")
+    except KeyboardInterrupt:
+        pass
+    index = (brain / "index.md").read_text(encoding="utf-8")
+    assert "Plan" not in index, index
+
+# Scheitert die Rechteänderung: eigene Liste, Dokument bleibt unangetastet, CLI endet mit Fehler
+with tempfile.TemporaryDirectory() as tmp:
+    src, brain = Path(tmp, "src"), Path(tmp, "brain")
+    src.mkdir()
+    (src / "a.txt").write_text("# Plan a", encoding="utf-8")
+    ingest(src, "u", brain, convert=fake, sichtbar_fuer=["alle"])
+    p = brain / "context/u/a.txt.md"
+    p.write_text(p.read_text(encoding="utf-8").replace("x-sha256", 'verified: { by: "human:b3", at: "2030-01-01" }\nx-sha256'), encoding="utf-8")
+    vorher = p.read_bytes()
+    (src / "a.txt").write_text("# Plan a neu", encoding="utf-8")
+
+    replace, versuche = os.replace, []
+    def einmal_gesperrt(von, nach):
+        if Path(nach) == p and not versuche:  # nur die Rechteänderung scheitert, ein zweites Schreiben ginge durch
+            versuche.append(1)
+            raise PermissionError("Datei ist gesperrt")
+        return replace(von, nach)
+    os.replace = einmal_gesperrt
+    try:
+        s = ingest(src, "u", brain, convert=fake, sichtbar_fuer=["leitung"])
+    finally:
+        os.replace = replace
+    assert len(s["rechte_fehler"]) == 1 and not s["fehler"] and s["neu"] == 0 and s["rechte_geändert"] == 0, s
+    assert p.read_bytes() == vorher, "nicht neu konvertiert, `verified` bleibt"
+    assert "1 Rechte-Fehler" in (brain / "log.md").read_text(encoding="utf-8")
+
+    # Zieldatei nicht lesbar: kein Abbruch, nicht im Index
+    read_text = Path.read_text
+    def unlesbar(self, *args, **kwargs):
+        if self == p:
+            raise PermissionError("Datei ist gesperrt")
+        return read_text(self, *args, **kwargs)
+    Path.read_text = unlesbar
+    try:
+        s = ingest(src, "u", brain, convert=fake, sichtbar_fuer=["leitung"])
+    finally:
+        Path.read_text = read_text
+    assert len(s["rechte_fehler"]) == 1 and "Plan" not in (brain / "index.md").read_text(encoding="utf-8"), s
+
+    # CLI: Statistik ausgeben und mit Fehler enden; ein Ordner auf dem .tmp-Pfad blockiert das Schreiben
+    Path(f"{p}.tmp").unlink(missing_ok=True)
+    Path(f"{p}.tmp").mkdir()
+    cli = [sys.executable, str(Path(__file__).parent / "ingest.py"), str(src), "u", str(brain), "--sichtbar-fuer", "leitung"]
+    r = subprocess.run(cli, capture_output=True, text=True, encoding="utf-8")
+    assert r.returncode != 0 and '"rechte_fehler"' in r.stdout and "Rechte nicht geändert" in r.stderr, (r.stdout, r.stderr)
+    assert "Traceback" not in r.stderr and p.read_bytes() == vorher, r.stderr
 
 print("ok")

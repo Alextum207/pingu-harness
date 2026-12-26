@@ -131,7 +131,7 @@ Ohne API-Key, mit Claude-Abo: `MODEL=claude-cli:haiku`. Lokal mit Ollama: `MODEL
 - `company-brain/test_ingest.py`
 - `packages/mail-connector/test_mail_ocel.py`
 
-Firmendokumente einlesen: `cd company-brain && uv run python ingest.py <ordner> <quellname> --sichtbar-fuer finanzen,leitung`, siehe [`AGENTS.md`](company-brain/AGENTS.md).
+Firmendokumente einlesen: `cd company-brain && uv run python ingest.py <ordner> <quellname>`, siehe [`AGENTS.md`](company-brain/AGENTS.md).
 
 ## Roadmap
 

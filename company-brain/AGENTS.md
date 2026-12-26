@@ -11,7 +11,7 @@ uv run python test_ingest.py                   # Selbsttest ohne Model-Calls
 
 `<ordner>` ist z. B. ein Laufwerk-, Mail- (.msg) oder Wiki-Export, das Ziel ist standardmäßig `brain/`.
 
-- `--sichtbar-fuer` ist Pflicht: die Gruppen mit Zugriff auf alle Dokumente dieser Quelle, nie einzelne Personen. Für alle sichtbar heißt ausdrücklich `alle`. Neue Rechte gelten auch für unveränderte, gesperrte und nicht konvertierbare Quellen (`rechte_geändert`), `verified` bleibt.
+- `--sichtbar-fuer` ist Pflicht: die Gruppen mit Zugriff auf alle Dokumente dieser Quelle, nie einzelne Personen. Für alle sichtbar heißt ausdrücklich `alle`. Neue Rechte gelten auch für unveränderte, gesperrte und nicht konvertierbare Quellen (`rechte_geändert`), `verified` bleibt. Lässt sich ein Kopf nicht ändern (`rechte_fehler`), gelten dort die alten Rechte weiter und der Befehl endet mit Fehler: Ursache beheben und erneut einlesen.
 - Fehlt der Quellordner, ist er leer oder würde mehr als die Hälfte der Dokumente gelöscht, bricht der Lauf ab, ohne etwas zu ändern (auch keine Rechte). Gewolltes Massenlöschen: `--loeschen-erlaubt`; fehlende oder leere Quellen brechen auch damit ab.
 
 Parser:

@@ -14,6 +14,7 @@ Der **Harness** (mit Evals belegt): `build-agent`-Skill, zentrales Guardrails-Pa
 | `packages/datenbasis/` | Synthetisches ERP → DuckDB (dlt): Schema `roh`, Schemavertrag, Verlauf (SCD2) |
 | `company-brain/` | Dokumente → OKF-v0.3-Bundle (Docling, markitdown) |
 | `test-finance-agent/` | Synthetisches ERP (SQLite, P2P-Event-Log), Recherche-Agent, Workflow, Memory, Mehrtages-Scaffold |
+| `demo-rechnungspruefung/` | Demo mit Webseite und ROI, zugleich Startvorlage: `python tools/neu.py mein-agent` |
 | `test-rag-agent/`, `test-lead-agent/` | RAG über das Brain; Lead-Agent mit Red-Teaming |
 | `SPEC-open-process-intelligence.md`, `SPEC-firmen-agent.md` | Frühere Produkt-Specs, ruhen; Referenz für Agenten-Seite und OCEL |
 

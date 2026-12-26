@@ -1,0 +1,23 @@
+[project]
+name = "demo-rechnungspruefung"
+version = "0.1.0"
+description = "Rechnungsprüfung mit Agent, Prüfcode und ROI-Messung (Demo und Startvorlage)"
+requires-python = ">=3.13"
+dependencies = [
+    "agent-guardrails",
+    "fastapi>=0.115",
+    "langchain>=1.4.5",
+    "langchain-anthropic>=1.7.6",
+    "truststore>=0.10.5",
+    "uvicorn>=0.30",
+]
+
+[tool.uv]
+package = false
+link-mode = "copy"      # OneDrive verträgt keine Hardlinks
+
+[tool.uv.sources]       # aus dem öffentlichen Repo, damit Kopien und Vercel ohne den Nachbarordner auskommen
+agent-guardrails = { git = "https://github.com/Alextum207/pingu-harness", subdirectory = "packages/agent-guardrails", rev = "a3a5af3" }
+
+[tool.vercel]
+entrypoint = "app:app"

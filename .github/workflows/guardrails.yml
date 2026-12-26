@@ -19,6 +19,7 @@ jobs:
           - company-brain
           - test-finance-agent
           - test-rag-agent
+          - demo-rechnungspruefung
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6

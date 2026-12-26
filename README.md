@@ -79,6 +79,8 @@ Traces live ansehen (MLflow, lokal, ohne Nachrichteninhalte): `python tools/moni
 
 Alle Tests ohne Modell auf einmal: `python tools/run_checks.py --alle`.
 
+Eigenen Agenten starten, mit Webseite, Prüfcode und ROI-Rechner: `python tools/neu.py mein-agent`. Läuft auch ohne Schlüssel, dann als markierter Probelauf ohne Modell.
+
 Eigene Dokumente einlesen: siehe [`company-brain/AGENTS.md`](company-brain/AGENTS.md).
 
 </details>

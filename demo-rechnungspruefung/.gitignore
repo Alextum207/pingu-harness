@@ -1,0 +1,5 @@
+.venv/
+.env*
+traces/
+__pycache__/
+.vercel/

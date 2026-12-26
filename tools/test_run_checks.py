@@ -11,7 +11,7 @@ from pathlib import Path
 import run_checks
 from run_checks import SUITES, betroffen, hook
 
-assert set(SUITES) == {"packages/agent-guardrails", "packages/mail-connector", "packages/datenbasis", "company-brain", "test-finance-agent", "test-rag-agent"}
+assert set(SUITES) == {"packages/agent-guardrails", "packages/mail-connector", "packages/datenbasis", "company-brain", "test-finance-agent", "test-rag-agent", "demo-rechnungspruefung"}
 assert betroffen(["README.md", "docs/x.md"]) == []
 assert betroffen(["company-brain/ingest.py"]) == ["company-brain"]
 assert betroffen(["test-finance-agent/config.md"]) == ["test-finance-agent"]          # config.md ist Code

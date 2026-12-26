@@ -32,6 +32,7 @@ SUITES: dict[str, list[str]] = {
     "company-brain": ["company-brain"],
     "test-finance-agent": ["test-finance-agent", "packages/agent-guardrails"],
     "test-rag-agent": ["test-rag-agent", "packages/agent-guardrails"],
+    "demo-rechnungspruefung": ["demo-rechnungspruefung"],
 }
 ZUSATZ = {"packages/agent-guardrails": [["evals/run_guardrail_evals.py", "--ci"]]}
 

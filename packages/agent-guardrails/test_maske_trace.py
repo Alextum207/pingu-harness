@@ -9,7 +9,8 @@ from langchain.messages import ToolMessage
 from agent_guardrails.tracing import TracingMiddleware, setup_tracing
 
 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
-    mw = TracingMiddleware(setup_tracing(Path(t)), "test")
+    setup_tracing(Path(t))
+    mw = TracingMiddleware("test", {})
     args = {"inhalt": "Konto:\nDE89 3704 0044 0532 0130 00\n0170 1234567, bitte"}
     mw.wrap_tool_call(SimpleNamespace(tool_call={"name": "merken", "args": args, "id": "1"}),
                       lambda _r: ToolMessage("{}", tool_call_id="1", name="merken"))

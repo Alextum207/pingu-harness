@@ -44,10 +44,10 @@ Belegstärke:
 Kontext: der Projekt-Tag oder bei bereichsübergreifenden Erkenntnissen `allgemein`, `tools`, `evals`, `kosten`, `sicherheit`.
 
 ## 4 Freigabe und Ledger
-- Dem Nutzer jeden Inbox-Eintrag zeigen: übernehmen / ändern / verwerfen.
-- Übernommen: aus der Inbox entfernen, an `learnings/ledger.md` anhängen, committen (Abschnitt 7).
-- Verworfen: aus der Inbox entfernen, nichts weiter.
-- Nichts gelangt ohne OK in Ledger, Domains, Templates oder References.
+- `regel` mit hartem Beleg (n ≥ 10 oder reproduzierbar, keine persönlichen Daten): ohne Rückfrage aus der Inbox ins Ledger. Im Harness-Repo macht das `python tools/gelerntes.py`, sonst von Hand nach derselben Regel. Danach dem Nutzer in einem Satz sagen, was dazukam.
+- Alles andere dem Nutzer zeigen: übernehmen / ändern / verwerfen (`python tools/gelerntes.py --fragen`).
+- Übernommen: committen (Abschnitt 7). So lässt sich jede Erkenntnis mit `git revert` zurücknehmen.
+- Domains, Templates und References ändern sich nur mit OK.
 
 ## 5 Playbooks und Templates
 Nach dem Übernehmen zählen, wie viele verschiedene Projekte im Ledger diesen Kontext haben:

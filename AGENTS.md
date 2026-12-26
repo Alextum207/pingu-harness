@@ -38,5 +38,5 @@ Modell-Evals: Es gibt keinen gültigen API-Key. Läufe gehen über die Claude-Co
 - **Lizenzen:** Vor jeder neuen Abhängigkeit die Lizenz im Repo prüfen (LICENSE-Datei, nicht Blogposts). Keine source-available-Lizenzen (ELv2, BSL, SSPL) im Produktkern.
 - **Öffentliches Repo:** Nichts aus lokalen Ausschlüssen (`.git/info/exclude`) committen. Keine Secrets, `.env`, Logs, Traces, `workspace/`.
 - **Marken:** Fremde Produktnamen nur als Vergleich, nie im eigenen Produktnamen.
-- **Erkenntnisse:** Neue Learnings mit Beleg nach `setup-entwurf/build-agent/learnings/inbox.md`; ins Ledger erst nach Freigabe durch den Nutzer.
+- **Erkenntnisse:** Neue Learnings mit Beleg nach `setup-entwurf/build-agent/learnings/inbox.md`; danach `python tools/gelerntes.py`. Regeln mit hartem Beleg (n ≥ 10 oder reproduzierbar) kommen automatisch ins Ledger, alles andere erst nach Freigabe durch den Nutzer (`--fragen`).
 - **Git:** Nicht auf `main` committen; Branch, dann PR. Push und Merge nur auf Anweisung.

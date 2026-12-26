@@ -15,6 +15,7 @@ jobs:
         suite:
           - packages/agent-guardrails
           - packages/mail-connector
+          - packages/datenbasis
           - company-brain
           - test-finance-agent
           - test-rag-agent

@@ -11,15 +11,15 @@ from pathlib import Path
 import run_checks
 from run_checks import SUITES, betroffen, hook
 
-assert set(SUITES) == {"packages/agent-guardrails", "packages/mail-connector", "company-brain", "test-finance-agent", "test-rag-agent"}
+assert set(SUITES) == {"packages/agent-guardrails", "packages/mail-connector", "packages/datenbasis", "company-brain", "test-finance-agent", "test-rag-agent"}
 assert betroffen(["README.md", "docs/x.md"]) == []
 assert betroffen(["company-brain/ingest.py"]) == ["company-brain"]
 assert betroffen(["test-finance-agent/config.md"]) == ["test-finance-agent"]          # config.md ist Code
 assert betroffen(["test-finance-agent/evals/report-2026-12-08.md"]) == []
 assert set(betroffen(["packages/agent-guardrails/agent_guardrails/policy.json"])) == {
     "packages/agent-guardrails", "test-finance-agent", "test-rag-agent"}
-# der Mail-Test importiert erp.py aus dem Finance-Agenten
-assert betroffen(["test-finance-agent/erp.py"]) == ["packages/mail-connector", "test-finance-agent"]
+# Mail- und Datenbasis-Test importieren erp.py aus dem Finance-Agenten
+assert betroffen(["test-finance-agent/erp.py"]) == ["packages/mail-connector", "packages/datenbasis", "test-finance-agent"]
 # Stop-Hook: grün schweigt, rot blockiert einmal, danach nur noch eine sichtbare Warnung
 assert hook({"stop_hook_active": False}, []) == (0, "", "")
 code, out, err = hook({"stop_hook_active": False}, [("company-brain", "AssertionError: x")])

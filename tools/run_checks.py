@@ -24,10 +24,11 @@ SYNC_TIMEOUT = 1200  # Sekunden je Suite für die Installation (kalt: docling/to
 HOOK_FRIST = 540
 FRIST = float("inf")  # time.monotonic()-Zeitpunkt, nur im Hook-Modus gesetzt
 
-# Projektordner -> Pfade, deren Änderung die Suite auslöst (Ordner; erp.py, weil der Mail-Test es importiert)
+# Projektordner -> Pfade, deren Änderung die Suite auslöst (Ordner; erp.py, weil Mail- und Datenbasis-Test es importieren)
 SUITES: dict[str, list[str]] = {
     "packages/agent-guardrails": ["packages/agent-guardrails"],
     "packages/mail-connector": ["packages/mail-connector", "test-finance-agent/erp.py"],
+    "packages/datenbasis": ["packages/datenbasis", "test-finance-agent/erp.py"],
     "company-brain": ["company-brain"],
     "test-finance-agent": ["test-finance-agent", "packages/agent-guardrails"],
     "test-rag-agent": ["test-rag-agent", "packages/agent-guardrails"],

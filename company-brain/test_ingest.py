@@ -298,7 +298,7 @@ with tempfile.TemporaryDirectory() as tmp:
     index = (brain / "index.md").read_text(encoding="utf-8")
     assert "Plan" not in index, index
     a = (brain / "context/t/a.txt.md").read_text(encoding="utf-8")
-    assert 'x-sichtbar-fuer: ["leitung"]\n' in a, "auch die zu löschende Fassung bekommt die neuen Rechte"
+    assert "x-sichtbar-fuer: []\n" in a, "die zu löschende Fassung sieht niemand mehr"
 
     # Strg-C beim Konvertieren
     ingest(src, "t", brain, convert=fake, sichtbar_fuer=["alle"])
@@ -359,5 +359,28 @@ with tempfile.TemporaryDirectory() as tmp:
     r = subprocess.run(cli, capture_output=True, text=True, encoding="utf-8")
     assert r.returncode != 0 and '"rechte_fehler"' in r.stdout and "Rechte nicht geändert" in r.stderr, (r.stdout, r.stderr)
     assert "Traceback" not in r.stderr and p.read_bytes() == vorher, r.stderr
+
+# Zu löschende Dokumente werden nie weiter sichtbar, auch wenn neue Rechte weiter sind und das Löschen scheitert
+with tempfile.TemporaryDirectory() as tmp:
+    src, brain = Path(tmp, "src"), Path(tmp, "brain")
+    src.mkdir()
+    for n in ("geheim", "b", "c"):
+        (src / f"{n}.txt").write_text(f"# Plan {n}", encoding="utf-8")
+    ingest(src, "v", brain, convert=fake, sichtbar_fuer=["leitung"])
+    (src / "geheim.txt").unlink()
+    unlink = Path.unlink
+    def belegt(self, *args, **kwargs):
+        if self.name == "geheim.txt.md":
+            raise PermissionError("Datei ist gesperrt")
+        return unlink(self, *args, **kwargs)
+    Path.unlink = belegt
+    try:
+        scheitert(PermissionError, src, "v", brain, sichtbar_fuer=["alle"])
+    finally:
+        Path.unlink = unlink
+    geheim = (brain / "context/v/geheim.txt.md").read_text(encoding="utf-8")
+    assert "x-sichtbar-fuer: []\n" in geheim, geheim
+    index = (brain / "index.md").read_text(encoding="utf-8")
+    assert "Plan b" in index and "geheim" not in index, index
 
 print("ok")

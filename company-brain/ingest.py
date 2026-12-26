@@ -8,7 +8,7 @@ ohne etwas zu ändern (z. B. Netzlaufwerk nicht verbunden). Gewolltes Massenlös
 Zugriffsrechte sind Pflicht und gelten je Lauf für alle Dokumente der Quelle, nur für Gruppen, nie für Personen.
 Sie stehen im Kopf als `x-sichtbar-fuer: ["finanzen", "leitung"]`; für alle sichtbar heißt ausdrücklich `alle`.
 Neue Rechte werden in vorhandenen Köpfen eingetragen, bevor die Quelle gelesen wird; `verified` bleibt.
-Scheitert das bei einem Dokument (`rechte_fehler`), bleibt es unangetastet und die CLI endet mit Fehler.
+Zu löschende Dokumente bekommen `[]` (niemand). Scheitert das bei einem Dokument (`rechte_fehler`), bleibt es unangetastet und die CLI endet mit Fehler.
 Danach werden brain/index.md (Bundle-Root, nur Dokumente für `alle`) und brain/log.md fortgeschrieben.
 
     uv run python ingest.py <ordner> <quellname> [<brain-ordner>] --sichtbar-fuer finanzen,leitung [--loeschen-erlaubt]
@@ -141,7 +141,8 @@ def ingest(src: Path, name: str, brain: Path = BRAIN, convert=None, max_loeschan
     try:
         for out in sorted(vorhanden):
             try:
-                stats["rechte_geändert"] += _rechte_setzen(out, rechte)
+                # zu Löschendes sieht niemand mehr: nie weiter als vorher, falls das Löschen scheitert
+                stats["rechte_geändert"] += _rechte_setzen(out, "x-sichtbar-fuer: []" if out in weg else rechte)
             except Exception as e:
                 gescheitert.add(out)
                 stats["rechte_fehler"].append(f"{out.relative_to(out_root).as_posix()}: {type(e).__name__}: {e}"[:200])

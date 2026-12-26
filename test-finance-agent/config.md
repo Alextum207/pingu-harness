@@ -6,6 +6,7 @@ budget_usd: 0.10
 eval_budget_usd: 2
 log_retention_days: 30
 personal_data: nein   # nur erfundene Firmendaten; IBANs synthetisch, werden trotzdem maskiert
+content_capture: true   # maskierter Inhalt je Lauf nach lernen/content/ (nie in Git), nur bei personal_data: nein
 kontext: finance-recherche
 muster: ReAct-Agent – welche Rechnungen und Korrekturen er nachschlagen muss, hängt von der Frage ab
 run_length: lang

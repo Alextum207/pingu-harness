@@ -7,7 +7,7 @@ from pathlib import Path
 
 from langchain.messages import AIMessage, HumanMessage, ToolMessage
 
-from agent_guardrails import load_policy
+from agent_guardrails import TAINT_NOTE, load_policy
 from agent_guardrails.lernen import lies_inhalt, lies_jsonl, prune_inhalt, schreibe_inhalt
 
 P = load_policy()
@@ -45,6 +45,24 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
     assert r["messages"][0]["tool_calls"][0]["args"]["n"]["betrag"] == 4930123456
     assert r["messages"][1]["role"] == "tool" and r["messages"][1]["name"] == "erp_kreditor"
 
+    # JSON-Text wird feldweise maskiert: im JSON steht ein Umbruch als die zwei Zeichen \n, dahinter griffen die Muster nicht
+    nackt, tel = "DE89370400440532013000", "0170 1234567"
+    text = f"Konto:\n{nackt}\nTel:\t{tel}"
+    als_json = json.dumps({"t": text, "l": [text], "betrag": 4930123456, "u": "Müller"}, ensure_ascii=False)
+    msgs = [AIMessage("", tool_calls=[{"name": "x", "id": "1", "args": {"roh": als_json, "t": text}}]),
+            ToolMessage(als_json, tool_call_id="1", name="x"),
+            ToolMessage(TAINT_NOTE + als_json, tool_call_id="1", name="x"),   # so kommt es aus der GuardrailMiddleware
+            HumanMessage(json.dumps([text])), HumanMessage(f"kein JSON {{\n{text}"), HumanMessage("0170"), HumanMessage("[" * 100_000)]
+    schreibe_inhalt(d, messages=msgs, personal_data="nein", **{**arg, "case_id": "umbruch"})
+    r = lies_inhalt(d, "umbruch")
+    roh = json.dumps(r, ensure_ascii=False)
+    assert nackt not in roh and tel not in roh, roh
+    feld = json.loads(r["messages"][1]["content"])
+    assert feld["betrag"] == 4930123456 and feld["t"] == "Konto:\nDE89****00\nTel:\t<tel>" and "Müller" in r["messages"][1]["content"]
+    assert r["messages"][2]["content"].startswith(TAINT_NOTE)
+    assert r["messages"][4]["content"] == "kein JSON {\nKonto:\nDE89****00\nTel:\t<tel>" and r["messages"][5]["content"] == "0170"
+    (d / "content" / "umbruch.json").unlink()
+
     # case_id darf nicht aus dem Ordner führen
     for boese in ("../x", "a/b", "", "a.json"):
         muss_abbrechen(ValueError, schreibe_inhalt, d, messages=[], personal_data="nein", **{**arg, "case_id": boese})
@@ -74,8 +92,21 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
     vor_31_tagen = time.time() - 31 * 86400
     for p in (rest, d / "content" / "tool.json"):
         os.utime(p, (vor_31_tagen, vor_31_tagen))
-    assert prune_inhalt(d, 30) == 2
-    assert sorted(p.name for p in (d / "content").iterdir()) == ["abc.json", "neu.json"]
+    fremd = d / "content" / "notiz.txt"                                 # nicht von hier: bleibt
+    fremd.write_text("x", encoding="utf-8")
+    os.utime(fremd, (vor_31_tagen, vor_31_tagen))
+    echt_unlink = Path.unlink                                           # eine gesperrte Datei hält den Rest nicht auf
+
+    def gesperrt(p, *a, **kw):
+        if p.name == "rest.tmp":
+            raise PermissionError("gesperrt")
+        echt_unlink(p, *a, **kw)
+
+    Path.unlink = gesperrt
+    assert prune_inhalt(d, 30) == 1
+    Path.unlink = echt_unlink
+    assert prune_inhalt(d, 30) == 1
+    assert sorted(p.name for p in (d / "content").iterdir()) == ["abc.json", "neu.json", "notiz.txt"]
     assert prune_inhalt(d / "gibtsnicht", 30) == 0
 
 print("lernen: ok")

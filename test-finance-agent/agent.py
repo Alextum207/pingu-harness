@@ -29,7 +29,7 @@ import agent_guardrails as ag
 import tools
 from agent_guardrails.claude_cli import chat_model
 from agent_guardrails.faults import FaultInjectionMiddleware
-from agent_guardrails.lernen import prune_inhalt, schreibe_inhalt
+from agent_guardrails.lernen import maskiere, prune_inhalt, schreibe_inhalt
 from agent_guardrails.runtime import CircuitBreakerMiddleware, KillSwitchMiddleware
 from agent_guardrails.tracing import TracingMiddleware, run_span, setup_tracing
 
@@ -167,11 +167,11 @@ def run(question: str, decide=ask_human, agent=None, gruppe: str | None = None) 
                             seen.add(msg.id)
                         step += 1
                         calls = getattr(msg, "tool_calls", None) or []
-                        with log.open("a", encoding="utf-8") as f:   # nur Textfelder maskieren, nie das fertige JSON
+                        with log.open("a", encoding="utf-8") as f:   # erst je Textfeld maskieren, dann kürzen
                             f.write(json.dumps({
                                 "run": run_id, "step": step, "node": node, "ts": time.time(), "type": msg.type,
-                                "name": getattr(msg, "name", None), "content": POLICY.mask(msg.text[:2000]),
-                                "tool_calls": [{"name": c["name"], "args": json.loads(POLICY.mask(json.dumps(c["args"], ensure_ascii=False)))}
+                                "name": getattr(msg, "name", None), "content": maskiere(msg.text, POLICY)[:2000],
+                                "tool_calls": [{"name": c["name"], "args": maskiere(c["args"], POLICY)}
                                                for c in calls],
                                 "usage": getattr(msg, "usage_metadata", None),
                                 "cost_usd": ag.cost_usd(msg, PRICE) if msg.type == "ai" else 0,

@@ -11,7 +11,7 @@ import re
 import time
 from pathlib import Path
 
-from . import Policy
+from . import TAINT_NOTE, Policy
 
 SCHEMA_VERSION = 1
 _ROLLEN = {"human": "user", "ai": "assistant"}     # system und tool heißen schon so
@@ -23,21 +23,29 @@ def _datei(ordner: Path, case_id: str) -> Path:
     return Path(ordner) / "content" / f"{case_id}.json"
 
 
-def _maskiert(wert, policy: Policy):
-    """Nur Textfelder maskieren, nie fertiges JSON."""
+def maskiere(wert, policy: Policy):
+    """Nur Textfelder maskieren, nie fertiges JSON. Ein String mit JSON-Objekt oder -Liste (Tool-Ergebnis) wird feldweise
+    maskiert: ein Umbruch steht darin als die zwei Zeichen \\n, dahinter greifen IBAN- und Telefonmuster nicht."""
     if isinstance(wert, str):
+        if wert.startswith(TAINT_NOTE):        # Warnhinweis der GuardrailMiddleware vor dem Tool-Ergebnis
+            return TAINT_NOTE + maskiere(wert[len(TAINT_NOTE):], policy)
+        try:
+            if isinstance(daten := json.loads(wert), (dict, list)):
+                return json.dumps(maskiere(daten, policy), ensure_ascii=False)
+        except (ValueError, RecursionError):   # kein JSON oder absurd tief verschachtelt: normaler Text
+            pass
         return policy.mask(wert)
     if isinstance(wert, dict):
-        return {policy.mask(str(k)): _maskiert(v, policy) for k, v in wert.items()}
+        return {policy.mask(str(k)): maskiere(v, policy) for k, v in wert.items()}
     if isinstance(wert, list):
-        return [_maskiert(v, policy) for v in wert]
+        return [maskiere(v, policy) for v in wert]
     return wert
 
 
 def _nachricht(msg, policy: Policy) -> dict:
-    out = {"role": _ROLLEN.get(msg.type, msg.type), "content": policy.mask(msg.text)}
+    out = {"role": _ROLLEN.get(msg.type, msg.type), "content": maskiere(msg.text, policy)}
     if calls := getattr(msg, "tool_calls", None):
-        out["tool_calls"] = [{"name": c["name"], "args": _maskiert(c["args"], policy)} for c in calls]
+        out["tool_calls"] = [{"name": c["name"], "args": maskiere(c["args"], policy)} for c in calls]
     if msg.name:
         out["name"] = msg.name
     return out
@@ -92,10 +100,16 @@ def lies_jsonl(datei: Path) -> list[dict]:
 
 
 def prune_inhalt(ordner: Path, retention_days: int) -> int:
-    """Aufbewahrung nach log_retention_days: löscht in content/ alles, was länger nicht geändert wurde."""
+    """Aufbewahrung nach log_retention_days: löscht in content/ *.json und *.tmp, die länger nicht geändert wurden.
+    Läuft beim Start des Agenten: eine gesperrte Datei wird übersprungen und beim nächsten Mal gelöscht."""
     grenze, n = time.time() - retention_days * 86400, 0
     for f in (Path(ordner) / "content").glob("*"):
-        if f.stat().st_mtime < grenze:
-            f.unlink(missing_ok=True)
-            n += 1
+        if f.suffix not in (".json", ".tmp"):
+            continue
+        try:
+            if f.stat().st_mtime < grenze:
+                f.unlink()
+                n += 1
+        except OSError:
+            continue
     return n

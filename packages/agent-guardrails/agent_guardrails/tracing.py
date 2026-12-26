@@ -15,15 +15,17 @@ import json
 import os
 import sys
 import time
+import warnings
 from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from langchain.agents.middleware import AgentMiddleware
 from langchain.messages import ToolMessage
 from langgraph.config import get_config
 from opentelemetry import trace
-from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import SimpleSpanProcessor, SpanExporter, SpanExportResult
+from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor, SimpleSpanProcessor, SpanExporter, SpanExportResult
 from opentelemetry.trace import Status, StatusCode
 
 from . import Policy, _text, cost_usd, load_policy
@@ -43,13 +45,17 @@ def _provider(model: str) -> str | None:
     return model.split(":", 1)[0] if ":" in model else None
 
 
+# Ausnahmetexte können Inhalte tragen. OTel hängt sie sonst als Span-Event und Status-Text an, per OTLP ginge das raus.
+_NUR_TYP = {"record_exception": False, "set_status_on_exception": False}
+
+
 def _fail(span, e: Exception) -> None:
     span.set_attribute("error.type", type(e).__name__)
     span.set_status(Status(StatusCode.ERROR, type(e).__name__))
 
 
 class JsonlSpanExporter(SpanExporter):
-    """Eine Datei pro Tag. Für Betrieb stattdessen OTLPSpanExporter an einen Collector in der EU."""
+    """Eine Datei pro Tag. Für Betrieb zusätzlich OTLP an einen Collector in der EU (setup_tracing)."""
 
     def __init__(self, folder: Path):
         self.folder = Path(folder)
@@ -81,12 +87,53 @@ def prune(folder: Path, retention_days: int) -> int:
     return n
 
 
+OTLP_TIMEOUT_S = 2          # je Export im Hintergrund
+OTLP_ENDE_MS = 400          # Wartezeit beim Beenden; darüber fehlen die letzten Spans nur im Empfänger, nicht in der JSONL
+
+
+NUR_JSONL = {"tool.args"}     # Freitext (z. B. memory_merken(inhalt=...)): bleibt lokal, geht nicht per OTLP raus
+
+
+class _OtlpProzessor(BatchSpanProcessor):
+    def on_end(self, span):
+        # Kopie ohne NUR_JSONL; das Original behält alles für die JSONL-Datei
+        super().on_end(ReadableSpan(
+            name=span.name, context=span.context, parent=span.parent, resource=span.resource,
+            attributes={k: v for k, v in (span.attributes or {}).items() if k not in NUR_JSONL},
+            events=span.events, links=span.links, kind=span.kind, status=span.status,
+            start_time=span.start_time, end_time=span.end_time, instrumentation_scope=span.instrumentation_scope))
+
+    def shutdown(self):
+        # Das öffentliche shutdown() wartet bis zu 30 s und kennt kein Argument (opentelemetry-sdk 1.45.2).
+        # Privates Attribut: bricht es bei einem Update, schlägt Selbsttest 13 an.
+        self._batch_processor.shutdown(timeout_millis=OTLP_ENDE_MS)
+
+
+def _otlp_prozessor() -> BatchSpanProcessor | None:
+    try:
+        import requests
+        from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+    except ImportError:
+        warnings.warn("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT gesetzt, aber das Extra fehlt (agent-guardrails[otlp]). "
+                      "Traces bleiben nur in der JSONL-Datei.")
+        return None
+    session = None
+    if urlsplit(os.environ["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"]).hostname in ("127.0.0.1", "localhost", "::1"):
+        session = requests.Session()
+        session.trust_env = False      # lokaler Empfänger nie über HTTP_PROXY
+    # Endpunkt und Header liest der Exporter selbst aus OTEL_EXPORTER_OTLP_TRACES_*
+    return _OtlpProzessor(OTLPSpanExporter(timeout=OTLP_TIMEOUT_S, session=session), schedule_delay_millis=1000)
+
+
 def setup_tracing(folder: Path, retention_days: int = 30) -> trace.Tracer:
+    """JSONL immer; zusätzlich OTLP (z. B. tools/monitor.py), wenn OTEL_EXPORTER_OTLP_TRACES_ENDPOINT gesetzt ist."""
     prune(folder, retention_days)
     provider = trace.get_tracer_provider()
     if not isinstance(provider, TracerProvider):     # nur einmal pro Prozess setzen
         provider = TracerProvider()
         provider.add_span_processor(SimpleSpanProcessor(JsonlSpanExporter(folder)))
+        if os.environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT") and (otlp := _otlp_prozessor()):
+            provider.add_span_processor(otlp)
         trace.set_tracer_provider(provider)
     return trace.get_tracer("agent-harness")
 
@@ -101,7 +148,7 @@ def _case_id() -> str:
 @contextmanager
 def run_span(tracer: trace.Tracer, agent_id: str, case_id: str):
     """Ein Trace pro Lauf. case.id steht zusätzlich an jedem Span, damit der Export nicht von Parent-Ketten abhängt."""
-    with tracer.start_as_current_span(f"invoke_agent {agent_id}") as span:
+    with tracer.start_as_current_span(f"invoke_agent {agent_id}", **_NUR_TYP) as span:
         span.set_attributes({"gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": agent_id, "case.id": case_id,
                              "run.kind": _run_kind()})
         try:
@@ -121,7 +168,7 @@ class TracingMiddleware(AgentMiddleware):
 
     def wrap_model_call(self, request, handler):
         model = getattr(request.model, "model", None) or getattr(request.model, "model_name", "?")
-        with self.tracer.start_as_current_span(f"chat {model}") as span:
+        with self.tracer.start_as_current_span(f"chat {model}", **_NUR_TYP) as span:
             span.set_attributes({"gen_ai.operation.name": "chat", "gen_ai.request.model": str(model),
                                  "gen_ai.agent.name": self.agent_id, "case.id": _case_id(), "run.kind": _run_kind()})
             t0 = time.perf_counter()
@@ -138,24 +185,28 @@ class TracingMiddleware(AgentMiddleware):
                                  "gen_ai.usage.output_tokens": u.get("output_tokens", 0),
                                  "latency.ms": round((time.perf_counter() - t0) * 1000),
                                  "gen_ai.response.tool_calls": ",".join(calls)})
+            local = getattr(request.model, "_llm_type", None) == "chat-ollama"
             answered = meta.get("model_name") or meta.get("model")
             if answered:
                 span.set_attribute("gen_ai.response.model", str(answered))
-            if provider := _provider(str(answered or model)):
+            # lokal immer "ollama": der Tag in "qwen2:7b" ist kein Anbieter
+            if provider := "ollama" if local else _provider(str(answered or model)):
                 span.set_attribute("gen_ai.provider.name", provider)
             details = u.get("input_token_details") or {}
             for key, attr in (("cache_read", "cache_read"), ("cache_creation", "cache_write")):
                 if details.get(key) is not None:
                     span.set_attribute(f"gen_ai.usage.{attr}.input_tokens", details[key])
-            # ohne gemeldete Kosten und ohne Preis oder Verbrauch: unbekannt, nicht 0
-            if meta.get("cost_usd") is not None or (u and {"input", "output"} <= (self.price or {}).keys()):
+            # ohne gemeldete Kosten und ohne Preis oder Verbrauch: unbekannt, nicht 0. Preis 0/0 heißt nur lokal "kostet nichts".
+            price = self.price or {}
+            priced = {"input", "output"} <= price.keys() and (local or price["input"] or price["output"])
+            if meta.get("cost_usd") is not None or (u and priced):
                 span.set_attribute("cost.usd", round(cost_usd(msgs[-1], self.price), 8))
             span.set_status(Status(StatusCode.OK))
             return response
 
     def wrap_tool_call(self, request, handler):
         name = request.tool_call["name"]
-        with self.tracer.start_as_current_span(f"execute_tool {name}") as span:
+        with self.tracer.start_as_current_span(f"execute_tool {name}", **_NUR_TYP) as span:
             span.set_attributes({"gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": name,
                                  "gen_ai.agent.name": self.agent_id, "case.id": _case_id(), "run.kind": _run_kind(),
                                  "tool.args": self.policy.mask(json.dumps(request.tool_call["args"], ensure_ascii=False))[:500]})
@@ -174,6 +225,8 @@ class TracingMiddleware(AgentMiddleware):
                     status, error_type = body.get("status", "ok"), body.get("error_type")
                 except (ValueError, AttributeError):
                     status = "error" if msg.status == "error" else "ok"
+            if status != "ok":          # aus dem JSON des Tools: wie error.type maskieren und kappen
+                status = self.policy.mask(str(status))[:100]
             span.set_attributes({"tool.status": status, "latency.ms": round((time.perf_counter() - t0) * 1000)})
             if status != "ok" and error_type:
                 span.set_attribute("error.type", self.policy.mask(str(error_type))[:100])

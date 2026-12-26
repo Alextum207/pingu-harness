@@ -29,6 +29,7 @@ from opentelemetry.sdk.trace.export import BatchSpanProcessor, SimpleSpanProcess
 from opentelemetry.trace import Status, StatusCode
 
 from . import Policy, _text, cost_usd, load_policy
+from .lernen import maskiere
 
 
 def _iso(ns: int) -> str:
@@ -209,7 +210,7 @@ class TracingMiddleware(AgentMiddleware):
         with self.tracer.start_as_current_span(f"execute_tool {name}", **_NUR_TYP) as span:
             span.set_attributes({"gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": name,
                                  "gen_ai.agent.name": self.agent_id, "case.id": _case_id(), "run.kind": _run_kind(),
-                                 "tool.args": self.policy.mask(json.dumps(request.tool_call["args"], ensure_ascii=False))[:500]})
+                                 "tool.args": json.dumps(maskiere(request.tool_call["args"], self.policy), ensure_ascii=False)[:500]})
             t0 = time.perf_counter()
             try:
                 result = handler(request)

@@ -42,6 +42,7 @@ assert P.mask("de89 3704 0044 0532 0130 00") == "de89****00" and P.pii_hits("AT6
 assert "iban" not in P.pii_hits("JD01 4600 0062 8123 4567") and not P.pii_hits("DE89 3704 0044 0532 0130 01")
 assert P.mask("+49 (0)89 1234567 / +43 1 5123456") == "<tel> / <tel>"
 assert not P.pii_hits("Kundennr. 0123456789, Seriennummer 00123456")
+assert P.mask("Tel 0170 1234567, bitte") == "Tel <tel>, bitte" and not P.pii_hits("Summe 0170 1234567,50")
 assert P.mask("geb. 04.11.1979, Pers.-Nr. 20417, anna [at] beispiel [dot] de") == "<birthdate>, <employee_id>, <email_obfuscated>"
 assert not P.pii_hits("Stand 12.03.2026, Personalbedarf 3 Stellen, gegründet 1985")
 

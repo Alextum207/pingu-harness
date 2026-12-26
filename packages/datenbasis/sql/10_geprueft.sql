@@ -43,7 +43,7 @@ verstoesse AS (
     SELECT nr, _dlt_load_id, 'nummer' FROM r WHERE NOT coalesce(regexp_full_match(nr, 'RE-\d{4}-\d{4}'), false)
     UNION ALL
     SELECT nr, _dlt_load_id, 'summe' FROM r LEFT JOIN summen s ON s.rechnung = r.nr
-    WHERE round(abs(coalesce(s.netto, 0) * 1.19 - r.betrag), 2) > 0.02
+    WHERE abs(coalesce(s.netto, 0) * 1.19 - r.betrag) > 0.02 + 1e-9      -- nicht runden: 0,0201 zählt
       AND NOT EXISTS (SELECT 1 FROM geprueft.korrekturen k WHERE k.rechnung = r.nr)
 )
 SELECT 'rechnungen' AS tabelle, nr AS schluessel, regel,

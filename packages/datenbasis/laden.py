@@ -142,7 +142,7 @@ def _span(roh) -> dict | None:
         for spalte, (art, attribut) in SPAN_FELDER.items():
             wert = attribute.get(attribut) if attribut else roh.get(spalte)
             zeile[spalte] = None if wert is None else TYPEN[art](wert)
-    except (AttributeError, TypeError, ValueError):
+    except (AttributeError, TypeError, ValueError, OverflowError):
         return None
     pflicht = ("trace_id", "span_id", "name", "start", "end", "status")
     return zeile if all(zeile[s] is not None for s in pflicht) else None

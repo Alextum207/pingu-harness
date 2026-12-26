@@ -264,9 +264,10 @@ def test_mails():
 def test_traces():
     ziel = ORDNER / "spuren" / "basis.duckdb"
     ordner = spurordner("spuren", json.dumps(span(1, **{"gen_ai.usage.input_tokens": 7, "cost.usd": 0.5})), "",
-                        json.dumps(span(2)), '{"kein": "span"}', "[1]", json.dumps(span(3))[:40])
+                        json.dumps(span(2)), '{"kein": "span"}', "[1]", json.dumps(span(3))[:40],
+                        json.dumps(span(5, **{"latency.ms": float("inf")})))
     assert lade_traces([ordner], ziel) == 2
-    assert lies(ziel, "SELECT anzahl FROM meta.defekte_zeilen") == [(3,)]
+    assert lies(ziel, "SELECT anzahl FROM meta.defekte_zeilen") == [(4,)]
     assert lies(ziel, "SELECT span_id, agent, tokens_in, cost_usd, tool FROM roh.spans ORDER BY 1") \
         == [("s1", "pruefer", 7, 0.5, None), ("s2", "pruefer", None, None, None)]
     spalten = {z[0] for z in lies(ziel, "DESCRIBE roh.spans")}
@@ -292,6 +293,15 @@ def quarantaene(ziel: Path) -> set[tuple]:
 def test_regeln():
     db, ziel, _ = lade_alles("regeln")
     assert pruefe(ziel) == dict.fromkeys(["betrag", "kreditor", "datum_zukunft", "nummer", "summe"], 0)
+    aendern(db, "UPDATE rechnungen SET nr = NULL WHERE nr > 'RE-2026-0113'")     # jede ohne Nummer zählt einzeln
+    lade_erp(db, ziel)
+    try:
+        pruefe(ziel)
+    except QuoteUeberschritten as fehler:
+        assert "7 von 120" in str(fehler), fehler
+    else:
+        raise AssertionError("Rechnungen ohne Nummer zusammengezählt")
+    erp.build(db, seed=7)
     r = [f"RE-2026-{i:04d}" for i in range(1, 8)]
     aendern(db, f"""
         UPDATE rechnungen SET betrag = 0 WHERE nr = '{r[0]}';
@@ -312,9 +322,16 @@ def test_regeln():
     drin = {z[0] for z in lies(ziel, "SELECT nr FROM geprueft.rechnungen")}
     assert len(drin) == 115 and not drin & set(schlecht) and {r[5], "RE-2026-0042"} <= drin
 
-    aendern(db, f"UPDATE rechnungen SET kreditor = '70001' WHERE nr = '{r[1]}'")    # in der Quelle korrigiert
+    aendern(db, f"""
+        UPDATE rechnungen SET kreditor = '70001' WHERE nr = '{r[1]}';  -- in der Quelle korrigiert
+        UPDATE rechnungen SET datum = 'gestern' WHERE nr = 'RE-2026-0010';
+        UPDATE positionen SET menge = 0 WHERE rechnung = 'RE-2026-0011';
+        UPDATE positionen SET menge = 1, einzelpreis = 100.21
+         WHERE rowid = (SELECT MIN(rowid) FROM positionen WHERE rechnung = 'RE-2026-0011');
+        UPDATE rechnungen SET betrag = 119.27 WHERE nr = 'RE-2026-0011';""")     # 0,0201 daneben
     lade_erp(db, ziel)
-    assert pruefe(ziel)["kreditor"] == 0
+    anzahl = pruefe(ziel)
+    assert (anzahl["kreditor"], anzahl["datum_zukunft"], anzahl["summe"]) == (0, 2, 2), anzahl
     assert r[1] not in {q[1] for q in quarantaene(ziel)}
     assert lies(ziel, f"SELECT COUNT(*) FROM geprueft.rechnungen WHERE nr = '{r[1]}'") == [(1,)]
 

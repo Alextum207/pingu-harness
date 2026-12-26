@@ -30,9 +30,9 @@ def baue_geprueft(con: duckdb.DuckDBPyConnection) -> dict[str, int]:
     con.execute((SQL / "10_geprueft.sql").read_text(encoding="utf-8"))
     anzahl = dict.fromkeys(REGELN, 0) | dict(con.execute(
         "SELECT regel, COUNT(*) FROM geprueft.quarantaene GROUP BY regel").fetchall())
-    schlecht, alle = con.execute(
-        "SELECT (SELECT COUNT(DISTINCT coalesce(schluessel, '')) FROM geprueft.quarantaene), "
-        "(SELECT COUNT(*) FROM roh.erp_rechnungen WHERE _dlt_valid_to IS NULL)").fetchone()
+    schlecht, alle = con.execute(       # Differenz, damit jede Rechnung ohne Nummer einzeln zählt
+        "SELECT a - (SELECT COUNT(*) FROM geprueft.rechnungen), a "
+        "FROM (SELECT COUNT(*) AS a FROM roh.erp_rechnungen WHERE _dlt_valid_to IS NULL)").fetchone()
     if schlecht > GRENZE * alle:
         raise QuoteUeberschritten(f"{schlecht} von {alle} Rechnungen in Quarantäne (über {GRENZE:.0%}): {anzahl}")
     return anzahl

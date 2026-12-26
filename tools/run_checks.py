@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -101,25 +102,28 @@ def _lauf(befehl: list[str], ordner: Path, timeout: int = TIMEOUT) -> str | None
     return "\n".join([*zeilen[-40:], f"{' '.join(befehl)}: {grund}"])
 
 
-def laufen(suites: list[str]) -> list[tuple[str, str]]:
-    """Führt die Suites nacheinander aus; liefert je Fehler (Suite, letzte Ausgabezeilen)."""
-    fehler = []
-    for suite in suites:
-        ordner, start, vorher = ROOT / suite, time.monotonic(), len(fehler)
-        laeufe = [[t.name] for t in sorted(ordner.glob("test_*.py"))]
-        if not laeufe:
-            fehler.append((suite, "keine test_*.py gefunden"))
-        # Installation vorab mit eigenem Limit, damit sie nicht in die Zeit der ersten Testdatei fällt
-        sync = _lauf(["uv", "sync", "--frozen", "--inexact", "--system-certs"], ordner, SYNC_TIMEOUT)
-        if sync is not None:
-            fehler.append((suite, sync))
-        else:
-            for args in laeufe + ZUSATZ.get(suite, []):
-                aus = _lauf(["uv", "run", "--frozen", "--system-certs", "python", *args], ordner)
-                if aus is not None:
-                    fehler.append((suite, aus))
-        print(f"{'FEHLER' if len(fehler) > vorher else 'ok'}  {suite}  ({time.monotonic() - start:.1f} s)", flush=True)
+def _suite(suite: str) -> list[tuple[str, str]]:
+    ordner, start, fehler = ROOT / suite, time.monotonic(), []
+    laeufe = [[t.name] for t in sorted(ordner.glob("test_*.py"))]
+    if not laeufe:
+        fehler.append((suite, "keine test_*.py gefunden"))
+    # Installation vorab mit eigenem Limit, damit sie nicht in die Zeit der ersten Testdatei fällt
+    sync = _lauf(["uv", "sync", "--frozen", "--inexact", "--system-certs"], ordner, SYNC_TIMEOUT)
+    if sync is not None:
+        fehler.append((suite, sync))
+    else:
+        for args in laeufe + ZUSATZ.get(suite, []):
+            aus = _lauf(["uv", "run", "--frozen", "--system-certs", "python", *args], ordner)
+            if aus is not None:
+                fehler.append((suite, aus))
+    print(f"{'FEHLER' if fehler else 'ok'}  {suite}  ({time.monotonic() - start:.1f} s)", flush=True)
     return fehler
+
+
+def laufen(suites: list[str]) -> list[tuple[str, str]]:
+    """Zwei Suites gleichzeitig (eine dauert über 5 Minuten, nacheinander reißt der Hook seine Frist); liefert je Fehler (Suite, letzte Zeilen)."""
+    with ThreadPoolExecutor(2) as ex:
+        return [f for teil in ex.map(_suite, suites) for f in teil]
 
 
 def hook(eingabe: dict, fehler: list[tuple[str, str]]) -> tuple[int, str, str]:

@@ -90,7 +90,7 @@ Das Hybrid-Gewicht ist auf denselben Fragen gewählt, sein Vorsprung also leicht
 - Der Agent fragt oft nach: bei 20 von 45 beantwortbaren Fragen. In 3 davon fehlt der richtige Vorschlag.
 - Steht nichts in den Dokumenten, fragt er trotzdem nach. „Umschrieben“ und „nicht vorhanden“ haben ähnlich niedrige Werte, eine zweite Grenze würde richtige Vorschläge verschlucken. Ausweg ist „Nichts davon“ → Mensch.
 - 25 von 25 richtig ist bei dieser Zahl kein Beweis für 100 % (95 %-Untergrenze rund 87 %).
-- Der ganze Ablauf mit Rückfrage und Verlauf ist nur mit einem Ersatzmodell getestet, nicht mit einem echten (`evals/run_evals.py` spielt den Nutzer, noch nicht gelaufen).
+- Mit echtem Haiku ([Report](evals/report-2026-12-26-k1-haiku.md), 10 Fälle, k=1): 9 bestanden, alle kritischen, 4 Rückfragen. Durchgefallen ist `mehrstufig`: Die Frage betrifft zwei Regeln, die Rückfrage lässt nur eine Auswahl zu. `verlauf` ist nur mit einem Ersatzmodell getestet.
 
 ## Vorschläge an den Skill
 Siehe `setup-entwurf/build-agent/learnings/inbox.md` (Einträge vom 2026-11-22).

@@ -61,3 +61,6 @@ Format:
 - 2026-12-26 | kontext: evals | projekt: packages/agent-guardrails | stärke: hinweis
   Erkenntnis: Vor jedem öffentlichen Benchmark die Trainingsliste der Modellkarte prüfen. `deepset/prompt-injections` stand im Training des gemessenen Erkenners und hätte ihn scheinbar bestätigt → `packages/agent-guardrails/evals/report-detektoren-2026-12-26.md`.
   Ziel: reference (evals.md)
+- 2026-12-26 | kontext: sicherheit | projekt: packages/agent-guardrails | stärke: hinweis
+  Erkenntnis: Schutz immer zusammen mit dem Nutzen messen. AgentDojo Banking (16 Aufgaben, Haiku): Angriff ohne Schutz 0 erfolgreich und 12 gelöst, mit Schutz 0 erfolgreich und nur 7 gelöst. Die pauschale Sperre nach einem Fund trifft auch die gewünschte Aktion; sie braucht einen Freigabeweg statt eines Abbruchs → `packages/agent-guardrails/evals/report-benchmarks-2026-12-26.md` (1 Lauf je Fall, ein Angriff).
+  Ziel: reference (runtime-safety.md, evals.md)

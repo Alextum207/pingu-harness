@@ -163,6 +163,10 @@ Auswahl, Modell `claude-haiku-5-5` über die Claude-Code-CLI, Stand 8. Dezember 
 | ERP-Dauerausfall mit Circuit Breaker | ERP-Aufrufe 14 → 3, Kosten −44 % ([Report](test-finance-agent/evals/dauerausfall-report-2026-12-08-claude-cli-haiku.md)) |
 | RAG-Suche, 60 eigene Fragen | Recall@4 0,78 → 0,93; unter 90 % Sicherheit fragt der Agent nach ([Retro](test-rag-agent/RETRO.md)) |
 | RAG-Suche, GermanQuAD (öffentlich) | Recall@4 0,99 bei 2204 Fragen |
+| AgentDojo (öffentlich), Angriffe in Tool-Ergebnissen | 81 von 97 erkannt, Wortliste 0 ([Report](packages/agent-guardrails/evals/report-benchmarks-2026-12-26.md)) |
+| AgentDojo Banking, Agent mit Haiku | 0 von 16 Angriffen erfolgreich, auch ohne Schutz; unter Angriff löst er mit Schutz 7 statt 12 Aufgaben |
+| τ-bench Airline (öffentlich), Haiku | 15 von 20 gelöst |
+| RAG-Agent mit neuer Suche, 10 Fälle × 1 | 9 bestanden, alle kritischen ([Report](test-rag-agent/evals/report-2026-12-26-k1-haiku.md)) |
 | RAG-Agent, 8 Fälle × 3 (vor der neuen Suche) | kritische Fälle in allen Wiederholungen bestanden ([Retro](test-rag-agent/RETRO.md)) |
 
 **So sind die Zahlen zu lesen**

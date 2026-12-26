@@ -2,6 +2,9 @@
 
 Traces enthalten bewusst keine Inhalte. Sie liegen in <ordner>/content/<case_id>.json, der Span trägt nur den Hash.
 Geschrieben wird nur bei `personal_data: nein`. Der Ordner gehört nie in Git.
+
+Datensätze enthalten nur Ziele, die ein Mensch geschrieben hat. Claude-Ausgaben sind gesperrt, ohne Schalter zum Umgehen:
+Die Usage Policy verbietet das Training mit ihnen ohne Genehmigung (https://www.anthropic.com/legal/aup, gültig ab 2026-12-08).
 """
 import argparse
 import hashlib
@@ -159,18 +162,26 @@ def labels(ordner: Path) -> dict[str, dict]:
     return {s["case_id"]: s for s in lies_jsonl(datei)} if datei.exists() else {}
 
 
-def offen(ordner: Path) -> list[str]:
-    """Fälle ohne Urteil oder mit seither geändertem Inhalt, neueste zuerst."""
-    alt, faelle = labels(ordner), []
-    for f in (Path(ordner) / "content").glob("*.json"):
+def _inhalte(ordner: Path) -> list[dict]:
+    """Alle lesbaren Inhalte nach case_id; kaputte und fremde Dateien mit Warnung übersprungen."""
+    out = []
+    for f in sorted((Path(ordner) / "content").glob("*.json")):
         try:
             r = lies_inhalt(ordner, f.stem)
-            ts, sha, _ = float(r["ts"]), r["sha256"], [(m["role"], m["content"]) for m in r["messages"]]
+            float(r["ts"]), r["sha256"], r["gruppe"], r["system"], [(m["role"], m["content"]) for m in r["messages"]]
+            if r["case_id"] != f.stem:
+                raise ValueError("case_id passt nicht zum Dateinamen")
         except (OSError, ValueError, KeyError, TypeError) as e:
             logging.getLogger(__name__).warning("%s übersprungen: %r", f, e)
             continue
-        if alt.get(f.stem, {}).get("sha256") != sha:
-            faelle.append((ts, f.stem))
+        out.append(r)
+    return out
+
+
+def offen(ordner: Path) -> list[str]:
+    """Fälle ohne Urteil oder mit seither geändertem Inhalt, neueste zuerst."""
+    alt = labels(ordner)
+    faelle = [(r["ts"], r["case_id"]) for r in _inhalte(ordner) if alt.get(r["case_id"], {}).get("sha256") != r["sha256"]]
     return [case_id for _, case_id in sorted(faelle, reverse=True)]
 
 
@@ -181,6 +192,71 @@ def fallvorschlag(ordner: Path, case_id: str) -> dict:
             return {"id": f"regression-{case_id}", "kategorie": "regression", "question": m["content"],
                     "expect": {}, "critical": False}
     raise ValueError(f"{case_id}: keine Nutzerfrage im Inhalt")
+
+
+def teil(gruppe: str, holdout_prozent: int = 20) -> Literal["train", "holdout"]:
+    """Fest je Gruppe: alle Läufe desselben Falls landen im selben Teil."""
+    return "holdout" if int(hashlib.sha256(gruppe.encode("utf-8")).hexdigest(), 16) % 100 < holdout_prozent else "train"
+
+
+def _trainierbar(r: dict, label: dict) -> bool:
+    """Nur mit Korrektur eines Menschen zu genau diesem Inhalt. Eine kopierte Modellantwort ist keine Korrektur.
+    Folgefragen sind gesperrt: ihr Kontext bestünde aus Modellantworten."""
+    ziel = " ".join(label.get("korrektur", "").split())
+    return (bool(ziel) and label["urteil"] in ("gut", "schlecht") and label["sha256"] == r["sha256"]
+            and sum(m["role"] == "user" for m in r["messages"]) == 1
+            and not any(ziel in " ".join(m["content"].split()) for m in r["messages"] if m["role"] == "assistant"))
+
+
+def exportiere(ordner: Path, name: str) -> dict:
+    """Schreibt datasets/<name>/{train,holdout}.jsonl und manifest.json; ein vorhandener Name wird nie überschrieben."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+        raise ValueError(f"ungültiger Name: {name!r}")
+    ziel = Path(ordner) / "datasets" / name
+    urteil, zeilen, case_ids, gesperrt = labels(ordner), {}, [], 0
+    for r in _inhalte(ordner):
+        label = urteil.get(r["case_id"])
+        if not label or not _trainierbar(r, label):
+            gesperrt += 1
+            continue
+        frage = next(m["content"] for m in r["messages"] if m["role"] == "user")
+        zeile = json.dumps({"prompt": [{"role": "system", "content": r["system"]}, {"role": "user", "content": frage}],
+                            "completion": [{"role": "assistant", "content": label["korrektur"]}]}, ensure_ascii=False)
+        zeilen.setdefault(zeile, teil(r["gruppe"]))     # Dublette zählt einmal, auch über die Teile hinweg
+        case_ids.append(r["case_id"])                   # Dubletten mitzählen, sonst übersieht loesche() den Datensatz
+    ziel.mkdir(parents=True)                            # FileExistsError, wenn es den Namen schon gibt
+    sha = {}
+    for t in ("train", "holdout"):
+        daten = "".join(z + "\n" for z, wo in zeilen.items() if wo == t).encode("utf-8")
+        (ziel / f"{t}.jsonl").write_bytes(daten)
+        sha[f"{t}.jsonl"] = hashlib.sha256(daten).hexdigest()
+    manifest = {"schema_version": SCHEMA_VERSION, "name": name, "ts": time.time(), "case_ids": case_ids, "sha256": sha,
+                "gesperrt": gesperrt, "gueltig": True}
+    _schreibe_manifest(ziel, manifest)                  # zuletzt: ohne Manifest ist ein Datensatz unfertig
+    return manifest
+
+
+def _schreibe_manifest(ziel: Path, manifest: dict) -> None:
+    tmp = ziel / "manifest.tmp"
+    tmp.write_text(json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, ziel / "manifest.json")
+
+
+def loesche(ordner: Path, case_id: str) -> list[str]:
+    """Löscht den Inhalt eines Falls und liefert die Datensätze, die dadurch ungültig sind.
+    Deren Dateien und frühere Korrekturen in labels.jsonl bleiben liegen: ungültige Datensätze von Hand löschen und neu exportieren."""
+    datei, betroffen = _datei(ordner, case_id), []
+    for m in sorted((Path(ordner) / "datasets").glob("*/manifest.json")):
+        manifest = _pruefe_version(json.loads(m.read_text(encoding="utf-8")), str(m))
+        if case_id in manifest["case_ids"]:
+            _schreibe_manifest(m.parent, manifest | {"gueltig": False})
+            betroffen.append(manifest["name"])
+    if not (datei.exists() or betroffen or case_id in labels(ordner)):
+        raise FileNotFoundError(f"unbekannter Fall: {case_id}")
+    _haenge_an(Path(ordner) / "labels.jsonl", {"schema_version": SCHEMA_VERSION, "case_id": case_id, "urteil": "geloescht",
+                                               "fehlerart": "", "korrektur": "", "rolle": "entwickler", "sha256": "", "ts": time.time()})
+    datei.unlink(missing_ok=True)       # zuletzt: nach einem Abbruch lässt sich der Aufruf wiederholen
+    return betroffen
 
 
 def _pruefen(ordner: Path) -> None:
@@ -222,15 +298,26 @@ def main() -> None:
     for strom in (sys.stdout, sys.stderr):
         strom.reconfigure(errors="replace")     # Windows-Konsole cp1252: Modelltext kann mehr Zeichen enthalten
     ap = argparse.ArgumentParser(prog="python -m agent_guardrails.lernen")
-    ap.add_argument("befehl", choices=["pruefen"])
+    ap.add_argument("befehl", choices=["pruefen", "export", "loeschen"])
     ap.add_argument("ordner", type=Path, help="Ordner mit content/ und labels.jsonl")
+    ap.add_argument("name", nargs="?", help="export: Name des Datensatzes; loeschen: case_id")
     args = ap.parse_args()
+    if (args.befehl == "pruefen") == bool(args.name):
+        ap.error("export und loeschen brauchen einen Namen, pruefen keinen")
     if not args.ordner.is_dir():
         ap.error(f"kein Ordner: {args.ordner}")
     try:
-        _pruefen(args.ordner)
+        if args.befehl == "pruefen":
+            _pruefen(args.ordner)
+        elif args.befehl == "export":
+            m = exportiere(args.ordner, args.name)
+            print(f"{len(m['case_ids'])} trainierbar, {m['gesperrt']} gesperrt (Claude-Ausgabe)")
+        else:
+            print(f"Gelöscht. Ungültige Datensätze: {', '.join(loesche(args.ordner, args.name)) or 'keine'}")
     except (EOFError, KeyboardInterrupt):
         print("\nAbgebrochen.")
+    except (OSError, ValueError) as e:
+        sys.exit(f"{type(e).__name__}: {e}")
 
 
 if __name__ == "__main__":

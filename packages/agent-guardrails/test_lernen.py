@@ -11,7 +11,8 @@ from pathlib import Path
 from langchain.messages import AIMessage, HumanMessage, ToolMessage
 
 from agent_guardrails import TAINT_NOTE, load_policy
-from agent_guardrails.lernen import fallvorschlag, labels, lies_inhalt, lies_jsonl, offen, prune_inhalt, schreibe_inhalt, urteile
+from agent_guardrails.lernen import (exportiere, fallvorschlag, labels, lies_inhalt, lies_jsonl, loesche, offen, prune_inhalt,
+                                     schreibe_inhalt, teil, urteile)
 
 P = load_policy()
 IBAN = "DE89 3704 0044 0532 0130 00"   # Beispiel-IBAN aus der Doku, gültige Prüfsumme
@@ -185,8 +186,8 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
                           input="x\ns\n\nZahl falsch\nrichtig wäre 7\n\n".encode("cp1252"), timeout=60)
     aus = lauf.stdout.decode("cp1252")
     assert lauf.returncode == 0, lauf.stderr.decode("cp1252", "replace")
-    for teil in ("Frage für Müller?", 'erp {"nr": "7"}', "Antwort ? falsch", '"id": "regression-cli"'):
-        assert teil in aus, (teil, aus)
+    for stueck in ("Frage für Müller?", 'erp {"nr": "7"}', "Antwort ? falsch", '"id": "regression-cli"'):
+        assert stueck in aus, (stueck, aus)
     u = labels(d)["cli"]
     assert u["urteil"] == "schlecht" and u["fehlerart"] == "Zahl falsch" and u["korrektur"] == "richtig wäre 7"
     assert offen(d) == ["neu"]                                          # Enter hat "neu" übersprungen
@@ -196,5 +197,59 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
     lauf = subprocess.run([sys.executable, "-m", "agent_guardrails.lernen", "pruefen", str(d / "gibtsnicht")],
                           capture_output=True, timeout=60)
     assert lauf.returncode != 0
+
+# Datensatz-Export: nur Ziele von Menschen
+assert {teil("iban-normal") for _ in range(100)} <= {"train", "holdout"} and len({teil("iban-normal") for _ in range(100)}) == 1
+assert 150 <= sum(teil(f"g{i}") == "holdout" for i in range(1000)) <= 250
+with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
+    d = Path(t)
+
+    def lauf_mit(case_id, frage, gruppe="g", **urteil):
+        msgs = [HumanMessage(frage), AIMessage("", tool_calls=[{"name": "erp_geheim", "id": "1", "args": {}}]),
+                ToolMessage("{}", tool_call_id="1", name="erp_geheim"), AIMessage("CLAUDE-ANTWORT mit Text")]
+        schreibe_inhalt(d, case_id=case_id, gruppe=gruppe, modell="m", system="S", messages=msgs, policy=P, personal_data="nein")
+        if urteil:
+            urteile(d, case_id=case_id, **urteil)
+
+    lauf_mit("gut", "a", urteil="gut")                                                          # Claude-Ausgabe
+    lauf_mit("offen", "b")
+    lauf_mit("kopie", "c", urteil="schlecht", fehlerart="x", korrektur="CLAUDE-ANTWORT  mit Text")   # abgeschrieben
+    lauf_mit("unklar", "d", urteil="unklar", korrektur="weiß nicht")
+    lauf_mit("veraltet", "e", urteil="schlecht", fehlerart="x", korrektur="alt")
+    lauf_mit("veraltet", "e neu")                                                               # Inhalt nach dem Urteil geändert
+    m = exportiere(d, "leer")
+    assert m["case_ids"] == [] and m["gesperrt"] == 5 and m["gueltig"] is True
+
+    for i in range(5):
+        lauf_mit(f"k{i}", f"Frage {i}", gruppe="eine", urteil="schlecht", fehlerart="x", korrektur=f"Mensch {i}")
+    lauf_mit("doppelt", "Frage 0", gruppe="andere", urteil="schlecht", fehlerart="x", korrektur="Mensch 0")
+    m = exportiere(d, "v1")
+    ordner = d / "datasets" / "v1"
+    teile = {t: [json.loads(z) for z in (ordner / f"{t}.jsonl").read_text(encoding="utf-8").splitlines()] for t in ("train", "holdout")}
+    assert sum(map(len, teile.values())) == 5 and sorted(m["case_ids"]) == ["doppelt", "k0", "k1", "k2", "k3", "k4"]
+    assert len([z for z in teile[teil("eine")] if z["completion"][0]["content"] != "Mensch 0"]) == 4       # Gruppe bleibt zusammen
+    assert {"prompt": [{"role": "system", "content": "S"}, {"role": "user", "content": "Frage 1"}],
+            "completion": [{"role": "assistant", "content": "Mensch 1"}]} in teile[teil("eine")]
+    alles = "".join(p.read_text(encoding="utf-8") for p in ordner.iterdir())
+    assert "CLAUDE" not in alles and "erp_geheim" not in alles
+    assert json.loads((ordner / "manifest.json").read_text(encoding="utf-8")) == m and m["gesperrt"] == 5
+    muss_abbrechen(FileExistsError, exportiere, d, "v1")
+    muss_abbrechen(ValueError, exportiere, d, "../v2")
+
+    assert loesche(d, "doppelt") == ["v1"]                              # auch die Dublette macht den Datensatz ungültig
+    assert not (d / "content" / "doppelt.json").exists() and labels(d)["doppelt"]["urteil"] == "geloescht"
+    gueltig = {n: json.loads((d / "datasets" / n / "manifest.json").read_text(encoding="utf-8"))["gueltig"] for n in ("leer", "v1")}
+    assert gueltig == {"leer": True, "v1": False}
+    (d / "content" / "k1.json").unlink()                                # Aufbewahrung abgelaufen: Datensatz trotzdem ungültig
+    assert loesche(d, "k1") == ["v1"]
+    muss_abbrechen(FileNotFoundError, loesche, d, "fehlt")
+    muss_abbrechen(ValueError, loesche, d, "../x")
+
+    def cli(*a):
+        return subprocess.run([sys.executable, "-m", "agent_guardrails.lernen", *a], env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+                              capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert "4 trainierbar, 5 gesperrt (Claude-Ausgabe)" in cli("export", str(d), "v3").stdout
+    assert cli("export", str(d), "v3").returncode == 1 and cli("export", str(d)).returncode == 2
+    assert "v3" in cli("loeschen", str(d), "k2").stdout
 
 print("lernen: ok")

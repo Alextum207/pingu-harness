@@ -1,6 +1,7 @@
 logs/
 workspace/
 traces/
+lernen/
 STOP
 STOP-*
 .env

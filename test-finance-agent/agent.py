@@ -3,6 +3,7 @@
 Zeigt Kontext-Verdichtung mit Artefakt-Liste (#1), Traces (#3), zentrale Guardrails (#7) und eigene Identität (#8).
 """
 import json
+import logging
 import os
 import re
 import sys
@@ -28,6 +29,7 @@ import agent_guardrails as ag
 import tools
 from agent_guardrails.claude_cli import chat_model
 from agent_guardrails.faults import FaultInjectionMiddleware
+from agent_guardrails.lernen import prune_inhalt, schreibe_inhalt
 from agent_guardrails.runtime import CircuitBreakerMiddleware, KillSwitchMiddleware
 from agent_guardrails.tracing import TracingMiddleware, run_span, setup_tracing
 
@@ -44,6 +46,7 @@ POLICY = ag.load_policy()
 IDENTITY = ag.Identity.from_config(CFG)
 tools.WRITE = IDENTITY.allows("erp", "write")          # zweite Linie: DB nur mit Schreibrecht beschreibbar
 TRACER = setup_tracing(ROOT / "traces", CFG["log_retention_days"])
+prune_inhalt(ROOT / "lernen", CFG["log_retention_days"])
 ID = re.compile(r"RE-2026-\d{4}|\b700\d\d\b")
 
 
@@ -131,7 +134,19 @@ def ask_human(action: dict) -> str:
     return "approve" if answer.strip().lower() == "approve" else "reject"
 
 
-def run(question: str, decide=ask_human, agent=None) -> dict:
+def halte_inhalt_fest(span, run_id: str, gruppe: str, messages: list) -> None:
+    """Maskierter Inhalt nach lernen/content/, der Span trägt nur den Hash. Ein Fehler hier bricht den Lauf nicht ab."""
+    if CFG.get("content_capture") is not True:
+        return
+    try:
+        span.set_attribute("content.sha256", schreibe_inhalt(
+            ROOT / "lernen", case_id=run_id, gruppe=gruppe, modell=MODEL, system=SYSTEM_PROMPT.strip(),
+            messages=messages, policy=POLICY, personal_data=CFG.get("personal_data")))
+    except Exception:
+        logging.getLogger(__name__).warning("Inhalt von Lauf %s nicht gespeichert", run_id, exc_info=True)
+
+
+def run(question: str, decide=ask_human, agent=None, gruppe: str | None = None) -> dict:
     agent = agent or AGENT
     run_id = uuid.uuid4().hex[:8]
     config = {"configurable": {"thread_id": run_id}, "recursion_limit": CFG["max_steps"] * 6}   # Middleware-Hooks sind eigene Nodes; die echte Grenze setzt ModelCallLimit
@@ -139,7 +154,7 @@ def run(question: str, decide=ask_human, agent=None) -> dict:
     log.parent.mkdir(exist_ok=True)
     payload = {"messages": [{"role": "user", "content": question}]}
     seen: set[str] = set()      # HITL gibt bei Interrupt die letzte AI-Nachricht erneut aus: nicht doppelt loggen
-    with run_span(TRACER, IDENTITY.agent_id, run_id):
+    with run_span(TRACER, IDENTITY.agent_id, run_id) as span:
         while True:
             for update in agent.stream(payload, config, stream_mode="updates"):
                 for node, data in update.items():
@@ -163,6 +178,7 @@ def run(question: str, decide=ask_human, agent=None) -> dict:
                             }, ensure_ascii=False, default=str) + "\n")
             state = agent.get_state(config)
             if not state.interrupts:
+                halte_inhalt_fest(span, run_id, gruppe or run_id, state.values["messages"])
                 return {**state.values, "run_id": run_id}
             request = state.interrupts[0].value
             payload = Command(resume={"decisions": [{"type": decide(a)} for a in request["action_requests"]]})

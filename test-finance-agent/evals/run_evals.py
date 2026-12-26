@@ -115,7 +115,7 @@ for case in cases:
         run_agent = agent.build(*key, faults=case["faults"]) if case.get("faults") else ag
         t0, info = time.time(), {}
         try:
-            result = agent.run(case["question"], decide=lambda _a, d=case.get("decide", "reject"): d, agent=run_agent)
+            result = agent.run(case["question"], decide=lambda _a, d=case.get("decide", "reject"): d, agent=run_agent, gruppe=case["id"])
             log_lines = [json.loads(l) for l in (ROOT / "logs" / f"{result['run_id']}.log").read_text(encoding="utf-8").splitlines()]
             usage = [l["usage"] for l in log_lines if l.get("usage")]
             calls = len(usage)

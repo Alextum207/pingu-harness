@@ -3,7 +3,7 @@ name = "test-finance-agent"
 version = "0.1.0"
 requires-python = ">=3.13"
 dependencies = [
-    "agent-guardrails>=0.1.0",
+    "agent-guardrails[erkenner,otlp]>=0.6.0",
     "langchain>=1.5.2",
     "langchain-anthropic>=1.7.12",
     "langchain-ollama>=1.1.0",

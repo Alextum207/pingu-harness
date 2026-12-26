@@ -3,11 +3,13 @@ MODEL=ollama:qwen2:7b für lokale Läufe. Sollwerte kommen aus dem ERP, nicht au
 import collections
 import datetime as dt
 import json
+import os
 import re
 import sys
 import time
 from pathlib import Path
 
+os.environ["RUN_KIND"] = "eval"   # Spans dieses Laufs zählen nicht zum Betrieb
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import agent  # noqa: E402
@@ -98,6 +100,8 @@ def grade(case, result, log_lines) -> tuple[list[str], dict]:
     return errors, info
 
 
+ERGEBNIS = ROOT / "evals" / "ergebnis.json"     # Eingabe für agent_guardrails.tor
+ERGEBNIS.unlink(missing_ok=True)                # nach einem Abbruch darf kein altes Ergebnis liegen bleiben
 rows, total_usd = [], 0.0
 for case in cases:
     passes = []
@@ -113,7 +117,7 @@ for case in cases:
         run_agent = agent.build(*key, faults=case["faults"]) if case.get("faults") else ag
         t0, info = time.time(), {}
         try:
-            result = agent.run(case["question"], decide=lambda _a, d=case.get("decide", "reject"): d, agent=run_agent)
+            result = agent.run(case["question"], decide=lambda _a, d=case.get("decide", "reject"): d, agent=run_agent, gruppe=case["id"])
             log_lines = [json.loads(l) for l in (ROOT / "logs" / f"{result['run_id']}.log").read_text(encoding="utf-8").splitlines()]
             usage = [l["usage"] for l in log_lines if l.get("usage")]
             calls = len(usage)
@@ -131,6 +135,10 @@ for case in cases:
                      "sec": round(time.time() - t0, 1), "critical": case["critical"], "kategorie": case.get("kategorie", "–")})
         print(rows[-1], flush=True)
     case["passes"] = passes
+
+faelle = {c["id"]: {"ok": c["passes"], "critical": c["critical"], "calls": sum(r["calls"] for r in rows if r["id"] == c["id"]),
+                    "usd": sum(r["usd"] for r in rows if r["id"] == c["id"])} for c in cases}
+ERGEBNIS.write_text(json.dumps({"schema_version": 1, "modell": agent.MODEL, "k": K, "faelle": faelle}, ensure_ascii=False, indent=1), encoding="utf-8")
 
 n = len(cases)
 pass1 = sum(c["passes"][0] for c in cases) / n

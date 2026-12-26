@@ -1,13 +1,22 @@
 [project]
 name = "agent-guardrails"
-version = "0.5.0"
+version = "0.7.0"
 description = "Zentrale Guardrails und Rechte für die Agenten des Harness"
 requires-python = ">=3.13"
 dependencies = [
     "langchain>=1.4.5",
     "langgraph>=1.2.15",
     "opentelemetry-sdk>=1.45.2",
+    "pyyaml>=6.0.4",      # Wächter liest config.md (MIT)
 ]
+
+[project.optional-dependencies]
+otlp = ["opentelemetry-exporter-otlp-proto-http>=1.45.2"]   # Traces live an MLflow oder einen Collector (Apache-2.0)
+
+erkenner = ["huggingface_hub>=1.0", "numpy>=2", "onnxruntime>=1.23", "tokenizers>=0.21,<1"]   # lokales Injection-Modell (Apache-2.0, MIT, BSD)
+
+[dependency-groups]
+dev = ["agent-guardrails[otlp]"]   # damit der Selbsttest (auch in CI) den Exporter hat
 
 [build-system]
 requires = ["hatchling"]

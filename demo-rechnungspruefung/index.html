@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Invoice check agent</title>
+<style>
+:root{--bg:#f6f7f4;--card:#fff;--ink:#17211c;--mut:#5a665f;--line:#d7ddd7;--acc:#0b6b57;--ok:#0b6b57;--warn:#9a4a00;--okbg:#e2f1ec;--warnbg:#fbeedd}
+@media(prefers-color-scheme:dark){:root{--bg:#111714;--card:#19211d;--ink:#e8eeea;--mut:#a0ada5;--line:#303b35;--acc:#5fc9ae;--ok:#7bd8bf;--warn:#f0b274;--okbg:#173229;--warnbg:#38281a}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,sans-serif}
+main{max-width:1040px;margin:auto;padding:40px 20px 72px}h1{font-size:34px;line-height:1.15;margin:0 0 8px}h2{font-size:21px;margin:52px 0 6px}
+p{max-width:68ch;margin:0 0 14px}.mut{color:var(--mut)}.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px}
+#faelle{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0}button{font:inherit;cursor:pointer;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:8px 13px}
+button[aria-pressed=true]{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}#los{background:var(--acc);color:var(--card);border-color:var(--acc);font-weight:600;margin-top:14px}
+button:disabled{opacity:.55;cursor:wait}:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;font:14px/1.6 ui-monospace,Consolas,monospace}
+.urteil{font-weight:650;border-radius:8px;padding:10px 12px;margin-bottom:12px}.freigabe{background:var(--okbg);color:var(--ok)}.mensch{background:var(--warnbg);color:var(--warn)}
+#hinweis{background:var(--warnbg);color:var(--warn);border-radius:8px;padding:10px 12px}ul{margin:0 0 12px;padding-left:20px}
+.zahlen{display:flex;flex-wrap:wrap;gap:14px 28px;font-variant-numeric:tabular-nums}.zahlen b{display:block;font-size:21px}.zahlen span{color:var(--mut);font-size:14px}
+label{display:grid;grid-template-columns:1fr 110px;gap:10px;align-items:center;margin-bottom:9px}input{font:inherit;width:100%;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
+.flow{list-style:none;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:26px;padding:0;margin:18px 0 0}
+.flow li{position:relative;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;font-size:14px;color:var(--mut)}.flow b{display:block;color:var(--ink);font-size:15px}
+.flow li:not(:last-child)::after{content:"→";position:absolute;right:-21px;top:50%;transform:translateY(-50%);color:var(--acc);font-size:18px}.flow li:nth-child(4)::after{content:"↵"!important}
+.flow .human{border-color:var(--warn)}blockquote{margin:0 0 12px;padding:0 0 0 14px;border-left:3px solid var(--acc)}
+@media(max-width:760px){.grid,.flow{grid-template-columns:minmax(0,1fr)}.flow li:not(:last-child)::after,.flow li:nth-child(4)::after{content:"↓"!important;right:50%;top:auto;bottom:-25px;transform:none}h1{font-size:28px}}
+</style>
+</head>
+<body><main>
+<h1>An agent that checks invoices</h1>
+<p class="mut">It reads the invoice and looks up the order. Plain code then checks every number and has the last word. Unclear invoices go to a human. Nothing is ever paid here, and all data is made up.</p>
+<p id="hinweis" hidden></p>
+
+<h2>Try it</h2>
+<div id="faelle" role="group" aria-label="Sample invoices"></div>
+<div class="grid">
+  <div class="card"><pre id="text"></pre><button id="los">Check this invoice</button></div>
+  <div class="card" id="ergebnis" aria-live="polite"><p class="mut">Pick an invoice and start the check. The sample invoices are in German.</p></div>
+</div>
+
+<h2>What does it save?</h2>
+<p class="mut">Cost per invoice is measured from your runs above. The other values are assumptions. Change them to fit your company. Invoices that go to a human count as full manual work.</p>
+<div class="grid">
+  <form class="card" id="annahmen">
+    <label>Invoices per month <input name="rechnungen" type="number" min="1" max="100000" value="500"></label>
+    <label>Minutes per invoice by hand <input name="minuten_hand" type="number" min="0" max="120" step="0.5" value="6"></label>
+    <label>Minutes to approve a suggestion <input name="minuten_kontrolle" type="number" min="0" max="120" step="0.5" value="1"></label>
+    <label>Hourly cost in € <input name="stundensatz" type="number" min="0" max="500" value="40"></label>
+    <label>Share the agent suggests to approve, % <input name="quote" type="number" min="0" max="100" value="60"></label>
+    <label>Fixed cost per month in € <input name="fixkosten" type="number" min="0" max="100000" value="50"></label>
+  </form>
+  <div class="card"><div class="zahlen" id="roi" aria-live="polite"></div><p class="mut" id="gemessen" style="margin:16px 0 0"></p></div>
+</div>
+
+<h2>How it was built</h2>
+<p>This is the prompt that started the build, and the two answers that followed.</p>
+<div class="card">
+  <blockquote lang="de">„Etwas zum Anfassen: ein echter Agent als Demo auf vercel deployed mit roi messung.“</blockquote>
+  <p class="mut">In English: “Something hands-on: a real agent as a demo, deployed on Vercel, with ROI measurement.”</p>
+  <p style="margin:0">Which process? <b>Invoice checking.</b> Who pays for the model? <b>A fixed spending cap.</b></p>
+</div>
+<ol class="flow" aria-label="Build steps">
+  <li><b>1. Prompt</b>One sentence from the user</li>
+  <li class="human"><b>2. Two questions</b>Process and cost limit, answered by a human</li>
+  <li><b>3. Current docs</b>Look up the APIs, do not guess</li>
+  <li><b>4. Agent</b>Two read-only tools, one fixed output format</li>
+  <li><b>5. Code checks</b>Every number is compared with the order</li>
+  <li><b>6. Self-test</b>Eight invoices, plus a model that gets it wrong</li>
+  <li><b>7. Browser check</b>Click through the page</li>
+  <li class="human"><b>8. Deploy</b>Only after a human says yes</li>
+</ol>
+<h2>What the agent is told</h2>
+<p class="mut">The live system prompt, in German like the invoices.</p>
+<div class="card"><pre id="prompt" lang="de"></pre></div>
+</main>
+<script>
+const $ = id => document.getElementById(id), laeufe = []; let faelle = [], wahl, modell;
+const el = (tag, text, cls) => { const e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; return e };
+const eur = n => n.toLocaleString('en-IE', {style: 'currency', currency: 'EUR', maximumFractionDigits: 0});
+const zahl = (wert, name) => { const d = document.createElement('div'); d.append(el('b', wert), el('span', name)); return d };
+function waehle(id) {
+  wahl = id; $('text').textContent = faelle.find(f => f.id === id).text;
+  for (const b of $('faelle').children) b.setAttribute('aria-pressed', b.dataset.id === id);
+}
+async function pruefe() {
+  $('los').disabled = true; $('ergebnis').replaceChildren(el('p', 'Reading, looking up, checking …', 'mut'));
+  try {
+    const a = await fetch('/api/pruefe', {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify({fall: wahl})});
+    const r = await a.json(); if (!a.ok) throw Error(r.detail);
+    laeufe.push(r);
+    const liste = document.createElement('ul'); r.gruende.forEach(g => liste.append(el('li', g)));
+    const schritte = document.createElement('ul'); r.schritte.forEach(s => schritte.append(el('li', `${s.tool === 'bestellung_lesen' ? 'Looked up order' : 'Looked up supplier'}: ${Object.values(s.args).join(', ')}`)));
+    const z = el('div', '', 'zahlen'); z.append(zahl(r.dauer_s + ' s', 'time'), zahl(r.tokens, 'tokens'), zahl('$' + r.kosten_usd.toFixed(5), 'model cost'));
+    $('ergebnis').replaceChildren(el('div', r.entscheidung === 'freigabe' ? 'Suggest approval' : 'Send to a human', 'urteil ' + r.entscheidung), liste, el('b', 'What the agent did'), schritte, z);
+    rechne();
+  } catch (e) { $('ergebnis').replaceChildren(el('p', e.message || 'No connection. Please try again.')) }
+  $('los').disabled = false;
+}
+let stand = 0;
+async function rechne() {
+  const nr = ++stand;
+  const f = $('annahmen'); if (!f.checkValidity()) return;
+  const p = new URLSearchParams(new FormData(f)); p.set('quote', p.get('quote') / 100);
+  const mittel = laeufe.length ? laeufe.reduce((s, r) => s + r.kosten_usd, 0) / laeufe.length : 0; p.set('kosten_lauf', mittel);
+  const a = await fetch('/api/roi?' + p); if (!a.ok) return; const r = await a.json(); if (nr !== stand) return;
+  $('roi').replaceChildren(zahl(eur(r.netto), 'saved per month, after cost'), zahl(r.stunden + ' h', 'time saved'), zahl(eur(r.kosten), 'cost per month'), zahl(r.roi_prozent === null ? '–' : r.roi_prozent + ' %', 'return on cost'));
+  const auto = laeufe.filter(r => r.entscheidung === 'freigabe').length;
+  $('gemessen').textContent = !laeufe.length ? 'No runs measured yet, so model cost counts as zero.' : modell === 'probe' ? `${laeufe.length} test runs without a model, so model cost counts as zero.`
+    : `Measured in ${laeufe.length} runs: $${mittel.toFixed(5)} per invoice, ${auto} of ${laeufe.length} suggested for approval. US dollars are counted as euros. The samples are picked to be tricky, so do not use their share as a forecast.`;
+}
+fetch('/api/faelle').then(a => a.json()).then(d => {
+  ({faelle, modell} = d); $('prompt').textContent = d.prompt;
+  if (modell === 'probe') { $('hinweis').hidden = false; $('hinweis').textContent = 'Test run without an AI model: the reading step is scripted, the code checks are real. Set AI_GATEWAY_API_KEY to use a model.' }
+  for (const f of faelle) { const b = el('button', f.titel); b.dataset.id = f.id; b.onclick = () => waehle(f.id); $('faelle').append(b) }
+  waehle(faelle[0].id); rechne();
+});
+$('los').onclick = pruefe; $('annahmen').oninput = rechne; $('annahmen').onsubmit = e => e.preventDefault();
+</script>
+</body></html>

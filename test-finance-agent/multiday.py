@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 
 import erp
 from agent_guardrails.claude_cli import chat_model
+from agent_guardrails.lernen import maskiere
 from agent import CFG, POLICY, ROOT
 
 truststore.inject_into_ssl()
@@ -127,10 +128,10 @@ def abschliessen(state: S) -> S:
     if os.environ.get("CRASH_AT") == "abschliessen":
         raise SystemExit("Absichtlicher Abbruch vor dem Abschließen (Test)")
     OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / f"{state['task_id']}.json").write_text(POLICY.mask(json.dumps(state["bericht"], ensure_ascii=False)), encoding="utf-8")
+    (OUT / f"{state['task_id']}.json").write_text(json.dumps(maskiere(state["bericht"], POLICY), ensure_ascii=False), encoding="utf-8")
     set_done(state["task_id"])
     _progress(state["session"], state["task_id"], "erledigt" + ("" if state["bericht"]["vollstaendig"] else
-                                                               f", Mängel: {'; '.join(state['bericht']['maengel'])[:120]}"))
+                                                               f", Mängel: {POLICY.mask('; '.join(state['bericht']['maengel']))[:120]}"))
     return {"status": "erledigt"}
 
 

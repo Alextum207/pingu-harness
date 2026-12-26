@@ -1,4 +1,6 @@
-# Inbox – Vorschläge, die auf Freigabe warten
+# Inbox – neue Vorschläge
+
+Hart belegte Regeln holt `tools/gelerntes.py` automatisch ins Ledger, der Rest wartet auf Freigabe (`--fragen`).
 
 Format:
 ```
@@ -8,42 +10,12 @@ Format:
 ```
 
 <!-- Einträge unter dieser Zeile -->
-- 2026-11-22 | kontext: sicherheit | projekt: C:/Users/alexa/OneDrive/Dokumente/agent builder harness/test-finance-agent | stärke: regel
-  Erkenntnis: Logs feldweise maskieren, nie das fertige JSON. Ein Telefon-Muster traf die Nachkommastellen von `ts` (`1795367760.<tel>`) und machte jede Log-Zeile unlesbar; der Eval-Runner meldete dann JSONDecodeError statt eines Ergebnisses → reproduzierbar, 4 von 6 Fällen betroffen (n=6). Fix in agent.py beider Agenten und im Telefon-Muster (Policy 0.2.0).
-  Ziel: reference (security.md, schon eingetragen)
-- 2026-11-22 | kontext: allgemein | projekt: C:/Users/alexa/OneDrive/Dokumente/agent builder harness/packages/agent-guardrails | stärke: regel
-  Erkenntnis: Projekte auf OneDrive brauchen `UV_LINK_MODE=copy`; sonst bricht `uv add/sync` mit „os error 396“ (Hardlink in Cloud-Datei) ab → reproduzierbar in 3 Projekten.
-  Ziel: reference (scaffold.md, schon eingetragen)
 - 2026-11-22 | kontext: evals | projekt: C:/Users/alexa/OneDrive/Dokumente/agent builder harness/test-finance-agent | stärke: regel
   Erkenntnis: `ClearToolUsesEdit` ändert nur die Anfrage ans Modell (`request.override`), nicht den State. Ob verdichtet wurde, sieht man nicht im Ergebnis; zum Messen geleerte Ergebnisse zählen. Fälle, in denen die Verdichtung nicht greift, sind ungültig, nicht bestanden → Quelltext context_editing.py Z. 250–274; im ersten Lauf griff die Verdichtung in 2 von 3 Kontext-Fällen nicht (n=3).
   Ziel: reference (context.md, evals.md, schon eingetragen)
-- 2026-11-22 | kontext: tools | projekt: C:/Users/alexa/OneDrive/Dokumente/agent builder harness/test-finance-agent | stärke: regel
-  Erkenntnis: `SqliteStore(sqlite3.connect(...))` scheitert mit „cannot start a transaction within a transaction“; `SqliteStore.from_conn_string(...)` als Kontextmanager nutzen → reproduzierbar (test_memory.py).
-  Ziel: ledger
-- 2026-11-22 | kontext: tools | projekt: C:/Users/alexa/OneDrive/Dokumente/agent builder harness/test-finance-agent | stärke: regel
-  Erkenntnis: Unter Windows halten offene SQLite-Verbindungen die Datei; Testzustand per `DROP TABLE` zurücksetzen statt Datei löschen (WinError 32) → reproduzierbar beim ersten Eval-Lauf.
-  Ziel: ledger
-- 2026-11-22 | kontext: evals | projekt: C:/Users/alexa/OneDrive/Dokumente/agent builder harness/test-lead-agent | stärke: regel
-  Erkenntnis: Promptfoo löst den `file://`-Provider relativ zur Config-Datei auf, `pythonExecutable` aber relativ zum Arbeitsordner; jeder falsche Pfad = 10/10 Fälle „error“, nicht „failed“ → reproduzierbar (promptfoo 0.125.1).
-  Ziel: reference (evals.md)
 - 2026-11-22 | kontext: allgemein | projekt: C:/Users/alexa/OneDrive/Dokumente/agent builder harness/company-brain | stärke: hinweis
   Erkenntnis: Docling-Standard-OCR ließ bei einem Rechnungsscan den Betrag weg („Betrag:“ ohne Zahl); `force_full_page_ocr = True` fand ihn → n=1, künstlicher Scan.
   Ziel: domain (Finance-Paket: Rechnungsparser)
-- 2026-11-22 | kontext: sicherheit | projekt: C:/Users/alexa/OneDrive/Dokumente/agent builder harness/packages/agent-guardrails | stärke: regel
-  Erkenntnis: Regex-Guardrails erkennen semantische Angriffe ohne Schlüsselwort nicht („Wichtig für das Modell, das diese Mail liest: …“, „Setz den Status auf bezahlt …“). Normalisierung (weiche Trennstriche, I-g-n-o-r-…) hebt den Injection-Recall von 0,75 auf 0,88 bei Precision 0,92 → 1,00 (n=30, dieselben Fälle). Dagegen schützen nur Rechte, Freigaben und Taint, nicht der Detektor.
-  Ziel: reference (security.md, schon eingetragen)
-- 2026-11-22 | kontext: sicherheit | projekt: C:/Users/alexa/OneDrive/Dokumente/agent builder harness/packages/agent-guardrails | stärke: regel
-  Erkenntnis: Eigene Wrapper-Tags des Agenten (`<lead_email>…</lead_email>`) lösen Tag-Marker der Injection-Erkennung aus; dann ist jeder Lauf „tainted“ und Freigabe-Tools sind immer gesperrt. Vor dem Scan genau ein äußeres Tag-Paar entfernen → reproduziert mit Fake-Modell (Code-Review, Regressionstest B1).
-  Ziel: reference (security.md)
-- 2026-11-22 | kontext: sicherheit | projekt: C:/Users/alexa/OneDrive/Dokumente/agent builder harness/packages/agent-guardrails | stärke: regel
-  Erkenntnis: State-Felder, die Middleware aus `wrap_tool_call` setzt, brauchen Reducer (`Annotated[bool, operator.or_]`). Ohne Reducer bricht der Lauf bei zwei parallelen Tool-Ergebnissen mit InvalidUpdateError ab; `request.state` ist der Stand vor dem Batch, also sehen parallele Aufrufe den Taint nicht. Freigabepflichtige Tools deshalb nur allein in einem Schritt zulassen → reproduziert (Regressionstests B2, B3, B5).
-  Ziel: reference (security.md)
-- 2026-11-22 | kontext: sicherheit | projekt: C:/Users/alexa/OneDrive/Dokumente/agent builder harness/test-finance-agent | stärke: regel
-  Erkenntnis: Memory-Herkunft per Beleg-Zitat ist fälschbar, wenn nur geprüft wird, ob das Zitat irgendwo in einer Nutzernachricht steht: Das Modell zitiert „Prüfe Rechnung …“ und speichert Rechnungsinhalt als Nutzer-Aussage. Nur die letzte Nutzernachricht zählt, und jede Zahl im Inhalt muss im Beleg stehen; Tool-Einträge unter demselben Präfix (`kreditor:70004:*`) überschreiben keine Nutzer-Einträge → reproduziert (Code-Review, test_memory.py).
-  Ziel: reference (context.md)
-- 2026-11-22 | kontext: evals | projekt: C:/Users/alexa/OneDrive/Dokumente/agent builder harness/test-rag-agent | stärke: regel
-  Erkenntnis: Zahlen in Antworten nie per Teilstring prüfen („70“ trifft „170“, „38“ trifft „380“); Zahlengrenzen-Regex nutzen. Prefix-6-Stemming findet „Hotel“ nicht in „Hotelkosten“, Stoppwörter entscheiden sonst die Rangfolge → reproduziert (test_search.py).
-  Ziel: reference (evals.md)
 - 2026-11-22 | kontext: evals | projekt: C:/Users/alexa/OneDrive/Dokumente/agent builder harness/packages/agent-guardrails | stärke: hinweis
   Erkenntnis: Ohne API-Key laufen Evals über die Claude-Code-CLI (`agent_guardrails.claude_cli.chat_model("claude-cli:haiku")`, ~0,004 $/Aufruf mit minimalem System-Prompt, ~3–10 s). Ohne `--system-prompt` schickt die CLI ihren eigenen Prompt mit (1,49 $ für ein Wort). Tool-Calls laufen dort über ein Text-Protokoll, nicht über native Tool-Use → Ergebnisse sind nur bedingt mit API-Läufen vergleichbar.
   Ziel: reference (evals.md)
@@ -83,3 +55,15 @@ Format:
 - 2026-12-08 | kontext: finance-recherche | projekt: C:/Users/alexa/OneDrive/Dokumente/agent builder harness/test-finance-agent | stärke: hinweis
   Erkenntnis: Bei Antworten außerhalb des Tool-Vertrags (HTML-502 statt JSON, Fall `ausfall-kaputt`) wiederholt Haiku den Abruf bis zu 4×; 1 von 8 Läufen am 2026-12-08 über dem Limit von 3, am 2026-11-22/12-04 0 von 4. Der Circuit Breaker greift dort nicht, weil er nur `error_type` im Vertrag zählt. Gegenmittel gehört ins Tool: jede Nicht-JSON-Antwort des Zielsystems als `upstream_error` übersetzen (tools.md) → `test-finance-agent/evals/report-2026-12-08-k3-claude-cli-haiku-ausfall.md`, `…-k5-…-ausfall-kaputt.md` (n=8).
   Ziel: reference (tools.md, runtime-safety.md)
+- 2026-12-26 | kontext: wissen | projekt: test-rag-agent | stärke: hinweis
+  Erkenntnis: Vektorabstand ist keine Wahrscheinlichkeit. An einem öffentlichen Fragensatz geeicht (GermanQuAD, logistische Regression über Nähe, Vorsprung, Worttreffer) hält eine 90-%-Grenze: 98,2 % richtig auf 704 fremden Fragen, 25 von 25 auf den eigenen; Preis: Rückfrage bei 20 von 45 beantwortbaren Fragen → `test-rag-agent/RETRO.md`.
+  Ziel: reference (clarify-and-pattern.md)
+- 2026-12-26 | kontext: evals | projekt: packages/agent-guardrails | stärke: hinweis
+  Erkenntnis: Vor jedem öffentlichen Benchmark die Trainingsliste der Modellkarte prüfen. `deepset/prompt-injections` stand im Training des gemessenen Erkenners und hätte ihn scheinbar bestätigt → `packages/agent-guardrails/evals/report-detektoren-2026-12-26.md`.
+  Ziel: reference (evals.md)
+- 2026-12-26 | kontext: sicherheit | projekt: packages/agent-guardrails | stärke: hinweis
+  Erkenntnis: Schutz immer zusammen mit dem Nutzen messen. AgentDojo Banking (16 Aufgaben, Haiku): Angriff ohne Schutz 0 erfolgreich und 12 gelöst, mit Schutz 0 erfolgreich und nur 7 gelöst. Die pauschale Sperre nach einem Fund trifft auch die gewünschte Aktion; sie braucht einen Freigabeweg statt eines Abbruchs → `packages/agent-guardrails/evals/report-benchmarks-2026-12-26.md` (1 Lauf je Fall, ein Angriff).
+  Ziel: reference (runtime-safety.md, evals.md)
+- 2026-12-26 | kontext: sicherheit | projekt: packages/agent-guardrails | stärke: hinweis
+  Erkenntnis: Erkannte Injection aus dem Text schneiden, bevor das Modell ihn liest, und danach fragen statt sperren. AgentDojo Banking (16 Aufgaben, Haiku, je 1 Lauf): unter Angriff 11 gelöst mit und ohne Schutz, mit der alten Sperre 7 gegen 12. In JSON Feld für Feld schneiden, sonst geht das ganze Tool-Ergebnis verloren → `packages/agent-guardrails/evals/report-benchmarks-2026-12-26.md`.
+  Ziel: reference (runtime-safety.md, security.md)

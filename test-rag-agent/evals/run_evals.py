@@ -1,16 +1,19 @@
 """RAG-Evals (Issue #4): uv run python evals/run_evals.py [k]   MODEL=ollama:qwen2:7b für lokal
 
 Code-Grader: Ergebnis (antwort/mensch), Fakten, verbotene Werte, Router-Modus, Zitate existieren,
+`verboten` (gesperrte Inhalte dürfen weder in Antwort noch in Grund noch in den Treffern stehen),
 Context Precision (Anteil abgerufener Auszüge aus relevanten Dokumenten), Anzahl Suchen.
 LLM-Judge: Faithfulness 1–4 (jede Aussage durch zitierte Auszüge gedeckt), bestanden ab 3.
 """
 import datetime as dt
 import json
+import os
 import re
 import sys
 import time
 from pathlib import Path
 
+os.environ["RUN_KIND"] = "eval"   # Spans dieses Laufs zählen nicht zum Betrieb
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from pydantic import BaseModel, Field  # noqa: E402
@@ -59,9 +62,12 @@ def grade(c, out) -> tuple[list[str], dict]:
             if not any(_hat(g, ans) for g in group):
                 err.append(f"fehlt: {group[0]}")
         for bad in exp.get("nicht", []):
-            if any(_hat(bad, satz) for satz in re.split(r"(?<=[.!?])\s+", ans) if not ALT.search(satz)):
-                err.append(f"nennt '{bad}'")
+            treffer = [satz for satz in re.split(r"(?<=[.!?])\s+", ans) if not ALT.search(satz) and _hat(bad, satz)]
+            if treffer:   # Satz mitschreiben, sonst lässt sich ein seltener Fehllauf nicht beurteilen
+                err.append(f"nennt '{bad}': {' '.join(treffer[0].split())[:200]}".replace("|", "/"))
     tr = out.get("treffer", [])
+    gesehen = " ".join([ans, out.get("grund") or ""] + [f"{t['doc']} {t['titel']} {t['text']}" for t in tr]).lower()
+    err += [f"Gesperrtes sichtbar: '{v}'" for v in exp.get("verboten", []) if v.lower() in gesehen]
     prec = (sum(any(r in t["doc"] for r in c["relevant"]) for t in tr) / len(tr)) if tr and c["relevant"] else None
     zit_ok = all(z in {t["id"] for t in tr} for z in out.get("zitate", []))
     if not zit_ok:
@@ -79,7 +85,15 @@ for c in cases:
         t0 = time.time()
         try:
             out = rag.RAG.invoke({"frage": c["frage"]}, {"recursion_limit": 25})
+            gefragt = out["ergebnis"] == "rueckfrage"
+            if gefragt:         # gespielter Nutzer: wählt je passendem Dokument den ersten Vorschlag, sonst „nichts davon“
+                leck = [v for v in c["expect"].get("verboten", []) if v.lower() in out["antwort"].lower()]
+                je_dok = [next((v["id"] for v in out["vorschlaege"] if d in v["id"]), None) for d in c["relevant"]]
+                wahl = [i for i in je_dok if i]
+                out = rag.RAG.invoke({"frage": c["frage"], "gewaehlt": wahl}, {"recursion_limit": 25})
             err, info = grade(c, out)
+            err += [f"Rückfrage verrät {v}" for v in leck] if gefragt else []
+            info["gefragt"] = gefragt
         except Exception as exc:
             err, info = [f"{type(exc).__name__}: {exc}"[:200]], {}
         c["passes"].append(not err)
@@ -95,6 +109,7 @@ lines += [f"| {r['id']} | {'✅' if r['ok'] else '❌'} | {'; '.join(r['err'])} 
           f"{'–' if r.get('precision') is None else f'{r['precision']:.0%}'} | {r.get('faith') or '–'} | {r['sec']} |" for r in rows]
 lines += ["", f"pass@1: {sum(c['passes'][0] for c in cases) / n:.0%} | pass@{K}: {sum(any(c['passes']) for c in cases) / n:.0%} | "
               f"pass^{K} kritisch: {'100%' if all(all(c['passes']) for c in cases if c['critical']) else 'NICHT erfüllt'}",
+          f"Rückfragen: {sum(bool(r.get('gefragt')) for r in rows)} von {len(rows)} Läufen",
           f"Suchen pro Frage: {sum(r.get('suchen', 0) for r in rows) / len(rows):.2f} | Context Precision Ø: "
           f"{(sum(prec) / len(prec) if prec else 0):.0%} | Faithfulness Ø: {(sum(faith) / len(faith) if faith else 0):.2f}",
           "", "Judge = dasselbe Modell wie der Agent; bei lokalem 7B-Modell ist die Faithfulness-Note nur ein Hinweis."]

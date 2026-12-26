@@ -6,6 +6,7 @@ sources:
     last_modified: 2026-11-22
 generated: { by: "company-brain/markitdown-0.1.9", at: "2026-11-22T17:16:25Z" }
 x-sha256: ef09de355901901faa2c7f22dcea8459d0ce92dd220b673049f97f501feb69b2
+x-sichtbar-fuer: ["alle"]
 ---
 
 # Bewirtung von Geschäftspartnern

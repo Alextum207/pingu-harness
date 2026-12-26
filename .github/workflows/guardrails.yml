@@ -1,23 +1,35 @@
 # Issue #7/#9: Änderungen am zentralen Guardrails-Paket nur per PR; CI misst Precision/Recall und den Selbsttest.
-# Branch-Schutz (PR-Pflicht, dieser Check als Pflicht-Status) wird in den GitHub-Einstellungen von main gesetzt.
+# Branch-Schutz (PR-Pflicht, die Checks als Pflicht-Status) wird in den GitHub-Einstellungen von main gesetzt.
+# Alle Selbsttests ohne Model-Calls, ein Job je Suite (tools/run_checks.py).
 name: guardrails
 on:
   pull_request:
-    paths: ["packages/agent-guardrails/**", "test-*/agent.py", "test-*/config.md", ".github/workflows/guardrails.yml"]
   push:
     branches: [main]
-    paths: ["packages/agent-guardrails/**", "test-*/agent.py", "test-*/config.md", ".github/workflows/guardrails.yml"]
 jobs:
   evals:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: packages/agent-guardrails
+    strategy:
+      fail-fast: false
+      matrix:
+        suite:
+          - packages/agent-guardrails
+          - packages/mail-connector
+          - packages/datenbasis
+          - company-brain
+          - test-finance-agent
+          - test-rag-agent
+          - demo-rechnungspruefung
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.13"
-      - run: uv sync
-      - run: uv run python test_guardrails.py
-      - run: uv run python evals/run_guardrail_evals.py --ci
+          enable-cache: true
+          cache-suffix: ${{ matrix.suite }}
+      - run: python tools/run_checks.py --nur ${{ matrix.suite }}
+  auswahl:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python tools/test_run_checks.py

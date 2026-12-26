@@ -6,11 +6,13 @@ Der Runner ruft LLM-Nodes direkt mit ihrer Eingabe auf, nicht nur die ganze Kett
 """
 import datetime as dt
 import json
+import os
 import random
 import sys
 import time
 from pathlib import Path
 
+os.environ["RUN_KIND"] = "eval"   # Spans dieses Laufs zählen nicht zum Betrieb
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import erp  # noqa: E402

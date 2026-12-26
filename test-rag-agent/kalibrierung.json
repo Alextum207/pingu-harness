@@ -1,0 +1,11 @@
+{
+ "b0": -41.71015590096821,
+ "gewichte": [
+  46.69090764923317,
+  29.61441374655458,
+  3.997557989208724,
+  -0.9279314462505216
+ ],
+ "modell": "intfloat/multilingual-e5-small@614241f622f5",
+ "quelle": "GermanQuAD (deepset, CC-BY-4.0), 1500 Fragen"
+}

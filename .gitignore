@@ -17,3 +17,7 @@ __pycache__/
 
 # Firmendaten des Company Brain
 company-brain/brain/
+
+# Datenbasis: Datenbanken und dlt-Zustand
+*.duckdb
+*.pipeline/

@@ -6,6 +6,7 @@ sources:
     last_modified: 2026-11-22
 generated: { by: "company-brain/docling-2.151.1", at: "2026-11-22T17:16:54Z" }
 x-sha256: 75c5aa74fbf54b17504fa91f11d44b9458324f2c14dfc5e98578e2b43c7d9b35
+x-sichtbar-fuer: ["alle"]
 ---
 
 ## Kontierungshandbuch

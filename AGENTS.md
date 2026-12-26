@@ -11,8 +11,10 @@ Der **Harness** (mit Evals belegt): `build-agent`-Skill, zentrales Guardrails-Pa
 | `setup-entwurf/build-agent/` | Skill-Entwurf: Ablauf, Referenzen, Ledger, Inbox. Installiert wird erst nach Freigabe. |
 | `packages/agent-guardrails/` | Policy, Identität und Rechte, Tracing mit Event-Log-Export, Chatmodell über die Claude-CLI |
 | `packages/mail-connector/` | Postfach (.eml oder IMAP, read-only) → OCEL 2.0 JSON, pseudonymisiert, verknüpft mit Rechnung und Kreditor |
+| `packages/datenbasis/` | Synthetisches ERP → DuckDB (dlt): Schema `roh`, Schemavertrag, Verlauf (SCD2) |
 | `company-brain/` | Dokumente → OKF-v0.3-Bundle (Docling, markitdown) |
 | `test-finance-agent/` | Synthetisches ERP (SQLite, P2P-Event-Log), Recherche-Agent, Workflow, Memory, Mehrtages-Scaffold |
+| `demo-rechnungspruefung/` | Demo mit Webseite und ROI, zugleich Startvorlage: `python tools/neu.py mein-agent` |
 | `test-rag-agent/`, `test-lead-agent/` | RAG über das Brain; Lead-Agent mit Red-Teaming |
 | `SPEC-open-process-intelligence.md`, `SPEC-firmen-agent.md` | Frühere Produkt-Specs, ruhen; Referenz für Agenten-Seite und OCEL |
 
@@ -24,11 +26,7 @@ env -u SSL_CERT_FILE uv sync --system-certs          # TLS-Proxy auf dem Rechner
 ```
 Tests ohne Modell (alle müssen grün sein, bevor etwas als fertig gilt):
 ```bash
-cd packages/agent-guardrails && uv run python test_guardrails.py && uv run python evals/run_guardrail_evals.py --ci
-cd test-finance-agent && uv run python test_memory.py
-cd test-rag-agent && uv run python test_search.py
-cd company-brain && uv run python test_ingest.py
-cd packages/mail-connector && uv run python test_mail_ocel.py
+python tools/run_checks.py --alle                   # ohne --alle: nur Suites mit Änderungen
 ```
 Modell-Evals: Es gibt keinen gültigen API-Key. Läufe gehen über die Claude-Code-CLI mit `MODEL=claude-cli:haiku` (claude-haiku-5-5), lokale Modelle nicht verwenden. Beispiel: `MODEL=claude-cli:haiku uv run python evals/run_evals.py 3`.
 
@@ -41,5 +39,5 @@ Modell-Evals: Es gibt keinen gültigen API-Key. Läufe gehen über die Claude-Co
 - **Lizenzen:** Vor jeder neuen Abhängigkeit die Lizenz im Repo prüfen (LICENSE-Datei, nicht Blogposts). Keine source-available-Lizenzen (ELv2, BSL, SSPL) im Produktkern.
 - **Öffentliches Repo:** Nichts aus lokalen Ausschlüssen (`.git/info/exclude`) committen. Keine Secrets, `.env`, Logs, Traces, `workspace/`.
 - **Marken:** Fremde Produktnamen nur als Vergleich, nie im eigenen Produktnamen.
-- **Erkenntnisse:** Neue Learnings mit Beleg nach `setup-entwurf/build-agent/learnings/inbox.md`; ins Ledger erst nach Freigabe durch den Nutzer.
+- **Erkenntnisse:** Neue Learnings mit Beleg nach `setup-entwurf/build-agent/learnings/inbox.md`; danach `python tools/gelerntes.py`. Regeln mit hartem Beleg (n ≥ 10 oder reproduzierbar) kommen automatisch ins Ledger, alles andere erst nach Freigabe durch den Nutzer (`--fragen`).
 - **Git:** Nicht auf `main` committen; Branch, dann PR. Push und Merge nur auf Anweisung.

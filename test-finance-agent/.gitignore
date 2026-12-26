@@ -1,6 +1,8 @@
 logs/
 workspace/
 traces/
+lernen/
 STOP
 STOP-*
 .env
+evals/ergebnis.json

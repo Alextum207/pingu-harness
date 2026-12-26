@@ -5,9 +5,14 @@ Firmenwissen als Bundle im [Open Knowledge Format](https://github.com/open-knowl
 ## Einlesen
 
 ```bash
-uv run python ingest.py <ordner> <quellname> [<brain-ordner>]   # z. B. Laufwerk-, Mail- (.msg) oder Wiki-Export; Ziel Standard brain/
+uv run python ingest.py <ordner> <quellname> [<brain-ordner>] --sichtbar-fuer finanzen,leitung [--loeschen-erlaubt]
 uv run python test_ingest.py                   # Selbsttest ohne Model-Calls
 ```
+
+`<ordner>` ist z. B. ein Laufwerk-, Mail- (.msg) oder Wiki-Export, das Ziel ist standardmäßig `brain/`.
+
+- `--sichtbar-fuer` ist Pflicht: die Gruppen mit Zugriff auf alle Dokumente dieser Quelle, nie einzelne Personen. Für alle sichtbar heißt ausdrücklich `alle`. Neue Rechte gelten auch für unveränderte, gesperrte und nicht konvertierbare Quellen (`rechte_geändert`), `verified` bleibt. Lässt sich ein Kopf nicht ändern (`rechte_fehler`), gelten dort die alten Rechte weiter und der Befehl endet mit Fehler: Ursache beheben und erneut einlesen.
+- Fehlt der Quellordner, ist er leer oder würde mehr als die Hälfte der Dokumente gelöscht, bricht der Lauf ab, ohne etwas zu ändern (auch keine Rechte). Gewolltes Massenlöschen: `--loeschen-erlaubt`; fehlende oder leere Quellen brechen auch damit ab.
 
 Parser:
 - [Docling](https://github.com/docling-project/docling) (IBM / LF AI, MIT) für PDF, Word, Excel, PowerPoint, HTML, CSV und Bilder, mit Layout, Tabellen und OCR über die ganze Seite.
@@ -17,7 +22,7 @@ Beim ersten PDF lädt Docling Modelle von Hugging Face, ein Scan dauert dann run
 
 Ergebnis in `brain/`:
 - `context/<quelle>/<pfad>.md`: ein OKF-Konzept pro Datei, Kopf wie unten
-- `index.md`: Bundle-Root mit `okf_version`, darunter ein Abschnitt pro Quelle mit Links, Wortzahl und Stand. `⚠ leer` heißt, dass OCR nichts fand.
+- `index.md`: Bundle-Root mit `okf_version`, darunter ein Abschnitt pro Quelle mit Links, Wortzahl und Stand. Gelistet sind nur Dokumente für `alle`. `⚠ leer` heißt, dass OCR nichts fand.
 - `log.md`: was wann eingelesen wurde
 
 ```yaml
@@ -28,6 +33,7 @@ sources:
     last_modified: 2026-11-22
 generated: { by: "company-brain/docling-2.151.1", at: "2026-11-22T16:56:43Z" }
 x-sha256: 8b3c…            # Erweiterung; erkennt unveränderte Dateien
+x-sichtbar-fuer: ["finanzen", "leitung"]   # Erweiterung; Gruppen mit Zugriff, ohne Angabe unsichtbar
 ```
 
 Eine Prüfung durch einen Menschen wird als `verified: { by: "human:<pseudonym>", at: <datum> }` eingetragen. Laut OKF macht das das Dokument zu *human-reviewed*. Solange die Quelle unverändert bleibt, behält ein neuer Lauf den Eintrag. Ändert sie sich, entsteht das Dokument neu und gilt wieder als ungeprüft.
@@ -35,6 +41,8 @@ Eine Prüfung durch einen Menschen wird als `verified: { by: "human:<pseudonym>"
 `brain/` steht in `.gitignore`, weil dort Firmendaten liegen. Pro Firma gehört es in ein eigenes privates Repo, dann versioniert git jede Änderung (SPEC F 35).
 
 ## Regeln für Agenten, die das Brain lesen
+
+Wer die Dateien in `brain/` direkt liest, umgeht die Zugriffsrechte. Ein Agent, der Nutzern antwortet, sucht deshalb nur über eine Suche, die vorher im Code nach `x-sichtbar-fuer` filtert (Vorbild: `test-rag-agent/rag.py`). `index.md` listet nur Dokumente für `alle`. Regel 1 mit `rg` gilt nur für Agenten, die alles im Brain sehen dürfen.
 
 1. Zuerst `brain/index.md` lesen, dann gezielt mit `rg -i "<begriff>" brain/context` suchen. Nie alles laden.
 2. Jede Aussage mit `sources[].resource` und `last_modified` belegen. Mit `verified` angeben, ob ein Mensch das Dokument geprüft hat.

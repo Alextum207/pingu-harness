@@ -1,13 +1,14 @@
-"""Agentic RAG mit Adaptive-Router über ein Company-Brain-Bundle (Issue #4): uv run python rag.py "Frage"
+"""Agentic RAG mit Adaptive-Router über ein Company-Brain-Bundle (Issue #4): uv run python rag.py "Frage" [--gruppen a,b]
 
 route (LLM: ohne_suche | eine_suche | mehrstufig) → suchen (Code) → pruefen (LLM: reicht es? Widerspruch?)
   → nachsuchen mit besserer Anfrage, höchstens max_suchen[modus] → antworten (LLM, mit Zitaten) → zitate_pruefen (Code)
 Ausgang „mensch“ im Code: Quellen reichen nicht, widersprechen sich, oder Zitate sind nicht belegt.
+Zugriffsrechte prüft der Code vor der Suche, nie das Modell. Die Gruppen kommen vom Aufrufer, nie aus der Frage.
 """
+import argparse
 import json
 import os
 import re
-import sys
 from pathlib import Path
 from typing import Literal, TypedDict
 
@@ -32,16 +33,29 @@ Modus = Literal["ohne_suche", "eine_suche", "mehrstufig"]
 
 
 # ---------- Suche (Code, ohne Embeddings) ----------
+def _rechte(head: str) -> frozenset[str]:
+    """Gruppen aus `x-sichtbar-fuer`. Fehlt die Angabe oder ist sie kaputt: niemand."""
+    zeilen = [l for l in head.split("\n") if l.startswith("x-sichtbar-fuer:")]  # nicht splitlines(): U+2028
+    try:
+        wert = json.loads(zeilen[0].split(":", 1)[1]) if head.startswith("---\n") and len(zeilen) == 1 else []
+    except ValueError:
+        return frozenset()
+    return frozenset(wert) if isinstance(wert, list) and all(isinstance(g, str) for g in wert) else frozenset()
+
+
 def _chunks() -> list[dict]:
     out = []
     for p in sorted((BRAIN / "context").rglob("*.md")):
-        head, _, body = p.read_text(encoding="utf-8").partition("\n---\n")
+        head, ende, body = p.read_text(encoding="utf-8").partition("\n---\n")
+        sichtbar = _rechte(head) if ende else frozenset()
+        if not sichtbar:
+            continue
         title = next((json.loads(l.split(":", 1)[1]) for l in head.splitlines() if l.startswith("title:")), p.stem)
         stand = next((l.split(":", 1)[1].strip() for l in head.splitlines() if "last_modified:" in l), "?")
         rel = p.relative_to(BRAIN).as_posix()
         for i, part in enumerate(re.split(r"\n(?=## )", body.strip())):
             if len(part.split()) >= 4:
-                out.append({"id": f"{rel}#{i}", "doc": rel, "titel": title, "stand": stand, "text": part.strip()})
+                out.append({"id": f"{rel}#{i}", "doc": rel, "titel": title, "stand": stand, "text": part.strip(), "sichtbar": sichtbar})
     return out
 
 
@@ -57,8 +71,12 @@ STOP = {"aber", "alle", "auch", "beim", "bitte", "brauche", "dann", "darf", "das
 STARK = 2.0  # ab diesem Score gilt ein Treffer als Beleg (z. B. zwei Suchbegriffe getroffen)
 
 
+def _tokens(text: str) -> list[str]:
+    return [w for w in re.findall(r"[a-zäöüß0-9]+", text.lower()) if len(w) >= 4 and w not in STOP]
+
+
 def _woerter(text: str) -> set[str]:
-    return {w for w in re.findall(r"[a-zäöüß0-9]+", text.lower()) if len(w) >= 4 and w not in STOP}
+    return set(_tokens(text))
 
 
 def _passt(q: str, woerter: set[str]) -> bool:
@@ -67,11 +85,14 @@ def _passt(q: str, woerter: set[str]) -> bool:
     return any(q in w or (len(q) >= 5 and w.startswith(q[:5])) for w in woerter)
 
 
-def _bewertet(begriffe: list[str], frage: str = "") -> list[tuple[float, dict]]:
+def _bewertet(begriffe: list[str], frage: str = "", gruppen: frozenset[str] = frozenset()) -> list[tuple[float, dict]]:
     # Suchbegriffe zählen 1, Wörter nur aus der Frage 0,5; abgelöste Dokumente leicht abgewertet (Gleichstand → neues)
     gewicht = {w: 0.5 for w in _woerter(frage)} | {w: 1.0 for w in _woerter(" ".join(begriffe))}
     out = []
+    erlaubt = gruppen | {"alle"}
     for c in CHUNKS:
+        if not c["sichtbar"] & erlaubt:  # vor der Bewertung: Gesperrtes erreicht weder Treffer noch Modell
+            continue
         ws = _woerter(c["titel"] + " " + c["text"])
         s = sum(g for q, g in gewicht.items() if _passt(q, ws))
         if s > 0:
@@ -79,13 +100,13 @@ def _bewertet(begriffe: list[str], frage: str = "") -> list[tuple[float, dict]]:
     return sorted(out, key=lambda x: -x[0])
 
 
-def suche(begriffe: list[str], k: int, frage: str = "") -> list[dict]:
-    return [c for _, c in _bewertet(begriffe, frage)[:k]]
+def suche(begriffe: list[str], k: int, frage: str = "", gruppen: frozenset[str] = frozenset()) -> list[dict]:
+    return [c for _, c in _bewertet(begriffe, frage, gruppen)[:k]]
 
 
-def belegt(begriffe: list[str], frage: str = "") -> bool:
+def belegt(begriffe: list[str], frage: str = "", gruppen: frozenset[str] = frozenset()) -> bool:
     """Gibt es einen starken Treffer? Dann ist es keine Frage ohne Suche."""
-    return any(s >= STARK for s, _ in _bewertet(begriffe, frage)[:1])
+    return any(s >= STARK for s, _ in _bewertet(begriffe, frage, gruppen)[:1])
 
 
 # ---------- LLM-Schemas ----------
@@ -110,6 +131,7 @@ class Antwort(BaseModel):
 
 class State(TypedDict, total=False):
     frage: str
+    gruppen: list[str]   # setzt der Aufrufer; ohne Angabe nur Dokumente für `alle`
     modus: str
     begriffe: list[str]
     treffer: list[dict]
@@ -138,16 +160,18 @@ def route(s: State) -> State:
         "Entscheide, ob für diese Frage Firmenrichtlinien gesucht werden müssen, und liefere Suchbegriffe.\n"
         f"<frage>{s['frage']}</frage>")
     begriffe = r.suchbegriffe or [s["frage"]]
-    return {"modus": modus_pruefen(r.modus, begriffe, s["frage"]), "begriffe": begriffe, "suchen": 0, "treffer": [], "flags": []}
+    modus = modus_pruefen(r.modus, begriffe, s["frage"], frozenset(s.get("gruppen", [])))
+    return {"modus": modus, "begriffe": begriffe, "suchen": 0, "treffer": [], "flags": []}
 
 
-def modus_pruefen(modus: str, begriffe: list[str], frage: str) -> str:
+def modus_pruefen(modus: str, begriffe: list[str], frage: str, gruppen: frozenset[str] = frozenset()) -> str:
     # Router sagt "ohne Suche", aber die Richtlinien haben einen starken Treffer → doch suchen (mit Prüfungen)
-    return "eine_suche" if modus == "ohne_suche" and belegt(begriffe, frage) else modus
+    return "eine_suche" if modus == "ohne_suche" and belegt(begriffe, frage, gruppen) else modus
 
 
 def suchen(s: State) -> State:
-    neu = [c for c in suche(s["begriffe"], CFG["treffer_pro_suche"], s["frage"]) if c["id"] not in {t["id"] for t in s["treffer"]}]
+    gefunden = suche(s["begriffe"], CFG["treffer_pro_suche"], s["frage"], frozenset(s.get("gruppen", [])))
+    neu = [c for c in gefunden if c["id"] not in {t["id"] for t in s["treffer"]}]
     flags = s.get("flags", []) + [f"injection:{c['id']}" for c in neu if POLICY.injection_hits(c["text"])]
     return {"treffer": s["treffer"] + neu, "suchen": s["suchen"] + 1, "flags": flags}
 
@@ -215,5 +239,10 @@ for n in ("ohne_suche", "zitate_pruefen", "mensch"):
 RAG = g.compile()
 
 if __name__ == "__main__":
-    out = RAG.invoke({"frage": " ".join(sys.argv[1:])}, {"recursion_limit": 25})
+    ap = argparse.ArgumentParser(description="Frage an die Firmenrichtlinien")
+    ap.add_argument("frage", nargs="+")
+    ap.add_argument("--gruppen", default="", help="Gruppen des Nutzers, durch Komma getrennt; setzt der Aufrufer")
+    a = ap.parse_args()
+    gruppen = [x.strip() for x in a.gruppen.split(",") if x.strip()]
+    out = RAG.invoke({"frage": " ".join(a.frage), "gruppen": gruppen}, {"recursion_limit": 25})
     print(json.dumps({k: out.get(k) for k in ("modus", "suchen", "ergebnis", "grund", "antwort", "zitate")}, ensure_ascii=False, indent=1))

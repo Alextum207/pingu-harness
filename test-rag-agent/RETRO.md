@@ -29,9 +29,46 @@ Vor den Fixes ergab derselbe Fallsatz 38 % bzw. 62 % pass@1. Die Ursachen stehen
 5. **Brücke zur CLI:** Blieb die strukturierte Ausgabe leer (`None`), stürzte der Node ab. Fix: Fehlt ein Pflicht-Tool-Call, fragt die Brücke einmal nach.
 
 ## Grenzen
-- Acht erfundene Dokumente und acht Fälle. Die Keyword-Suche reicht bei dieser Größe; ob Embeddings nötig sind, zeigt erst die Context Precision auf echten Daten.
+- Acht erfundene Dokumente und acht Fälle. Dass die Keyword-Suche bei dieser Größe reicht, ist widerlegt: siehe [Suche gemessen](#suche-gemessen-2026-12-26). Die 24 Abschnitte lassen sich nicht auf echte Dokumentbestände übertragen.
 - Der Judge ist dasselbe Modell wie der Agent. Bevor die Note als Abnahme gilt, sollte ein Mensch stichprobenartig nachbewerten.
 - Tool-Calls und strukturierte Ausgabe liefen über das Text-Protokoll der CLI. Mit API-Key einmal über `MODEL=anthropic:claude-haiku-5-5` wiederholen.
+
+## Suche gemessen (2026-12-26)
+
+60 Fragen ([suche.jsonl](evals/suche.jsonl), von Claude nur anhand der Dokumente festgelegt und vor der ersten Messung committet; der Nutzer hat sie noch nicht gelesen). 24 Abschnitte, Anfrage = Frage, alle Gruppen, ohne Model-Calls: `uv run python evals/run_suche.py`.
+
+| Verfahren | Art | n | Recall@4 | MRR |
+|---|---|---|---|---|
+| Stichwort | wörtlich | 15 | 1,000 | 0,967 |
+| Stichwort | umschrieben | 15 | 0,467 | 0,383 |
+| Stichwort | zusammengesetzt | 15 | 0,867 | 1,000 |
+| Stichwort | gesamt | 45 | 0,778 | 0,783 |
+| BM25 | wörtlich | 15 | 1,000 | 1,000 |
+| BM25 | umschrieben | 15 | 0,267 | 0,200 |
+| BM25 | zusammengesetzt | 15 | 0,767 | 0,933 |
+| BM25 | gesamt | 45 | 0,678 | 0,711 |
+
+`ohne_treffer` (15 Fragen): Stichwort findet bei 4 etwas, davon 0 stark (`belegt`); BM25 findet bei 2 etwas.
+
+**Entscheidung:** Kein Verfahren erreicht die Schwellen (gesamt ≥ 0,90 und `umschrieben` ≥ 0,80). BM25 wird nicht übernommen, die Suche bleibt unverändert, bis der Nutzer entscheidet. Die Lücke sind andere Wörter als im Dokument; exakte Wörter (BM25) helfen dagegen nicht.
+
+**Nicht gemessen:** die `suchbegriffe` des Routers und das Nachsuchen. Die echte Trefferquote im Agenten kann höher liegen, vor allem bei `umschrieben`. Nächster, günstigerer Schritt vor Embeddings: beides mit Model-Calls auf denselben 60 Fragen messen.
+
+Stichwortsuche mit Recall@4 < 1:
+- `umschrieben`: 01, 02, 03, 05, 06, 10, 11, 12
+- `zusammengesetzt`: 05, 07, 08, 15
+- `wörtlich`: keine
+
+Zwei Labels sind unvollständig, aber vertretbar; für einen späteren Fragensatz (dieser bleibt unverändert): `wörtlich-07` könnte zusätzlich `it-beschaffung#1` nennen, `zusammengesetzt-12` zusätzlich `freigaberichtlinie#2`.
+
+### Vorschlag an den Nutzer: Embeddings (nicht installiert, nicht gemessen)
+- **Modell:** `intfloat/multilingual-e5-small`, 384 Dimensionen, höchstens 512 Tokens, Eingaben mit `query: ` bzw. `passage: `.
+- **Lizenz:** MIT laut [Model Card](https://huggingface.co/intfloat/multilingual-e5-small) (Metadatum `license: mit`; eine eigene LICENSE-Datei hat das Repo nicht).
+- **Größe:** `onnx/model.onnx` 470 MB plus Tokenizer rund 22 MB. Quantisiert gibt es `onnx/model_qint8_avx512_vnni.onnx` mit 118 MB (Qualität und Eignung für diese CPU ungeprüft).
+- **Laufzeit:** lokal über `fastembed` (Apache-2.0, LICENSE geprüft) mit `TextEmbedding.add_custom_model`, weil das Modell nicht in dessen Liste steht.
+- **Kosten:** keine API-Kosten. Rechenzeit und RAM auf diesem Rechner sind nicht gemessen.
+- **Speicher:** DuckDB aus Plan F, Spalte `FLOAT[384]`, `array_cosine_similarity` (Kernfunktion, keine neue Datenbank). Der Rechtefilter bleibt ein `WHERE` vor der Bewertung.
+- **Offen:** Qualität auf diesen Fragen; Lizenzen der Unterabhängigkeiten (u. a. onnxruntime); ob ein lokales Modell gewünscht ist. Abnahme mit denselben 60 Fragen und Schwellen.
 
 ## Vorschläge an den Skill
 Siehe `setup-entwurf/build-agent/learnings/inbox.md` (Einträge vom 2026-11-22).

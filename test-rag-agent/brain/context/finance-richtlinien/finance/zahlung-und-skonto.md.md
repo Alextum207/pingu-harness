@@ -6,6 +6,7 @@ sources:
     last_modified: 2026-11-22
 generated: { by: "company-brain/markitdown-0.1.9", at: "2026-11-22T17:16:54Z" }
 x-sha256: 6b37a134396728c5db8eecf240bd2b7752b76547984f3c04f8bdebdb3c50070a
+x-sichtbar-fuer: ["alle"]
 ---
 
 # Zahlung und Skonto

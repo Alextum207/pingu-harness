@@ -27,6 +27,7 @@ def baue_geprueft(con: duckdb.DuckDBPyConnection) -> dict[str, int]:
     offen = [q for (q,) in con.execute("SELECT quelle FROM meta.offen ORDER BY 1").fetchall()]
     if offen:
         raise Unvollstaendig(f"Ladung nicht abgeschlossen: {', '.join(offen)}. Erst neu laden.")
+    con.execute("SET TimeZone = 'UTC'")     # Datumsregeln und Produkte rechnen in UTC
     con.execute((SQL / "10_geprueft.sql").read_text(encoding="utf-8"))
     anzahl = dict.fromkeys(REGELN, 0) | dict(con.execute(
         "SELECT regel, COUNT(*) FROM geprueft.quarantaene GROUP BY regel").fetchall())

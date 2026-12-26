@@ -1,4 +1,4 @@
-"""Tests für das Laden (ERP, Mails, Traces) und die Prüfregeln. Kein Modell, nur erfundene Daten, alles in temporären Ordnern.
+"""Tests für das Laden (ERP, Mails, Traces) , Prüfregeln und Datenprodukte. Kein Modell, nur erfundene Daten, alles in temporären Ordnern.
 
     uv run python test_datenbasis.py                 # alle, in 4 Prozessen
     uv run python test_datenbasis.py test_regeln     # einzelne
@@ -12,16 +12,18 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import UTC, datetime
 from pathlib import Path
 
 
 
 def alle_tests() -> None:
     """4 Prozesse statt einem je Test (der Import von dlt kostet Sekunden), nach Laufzeit verteilt."""
-    gruppen = [["test_pipeline_ordner_waechst_nicht", "test_traces"],
-               ["test_regeln", "test_laden_und_verlauf", "test_mails"],
-               ["test_vertrag_und_neustart", "test_gleiche_zeilen"],
-               ["test_halber_lauf", "test_korrekturen_leer", "test_leere_oder_fehlende_quelle"]]
+    gruppen = [["test_produkte"],
+               ["test_pipeline_ordner_waechst_nicht", "test_regeln"],
+               ["test_vertrag_und_neustart", "test_halber_lauf", "test_mails"],
+               ["test_laden_und_verlauf", "test_gleiche_zeilen", "test_traces", "test_korrekturen_leer",
+                "test_leere_oder_fehlende_quelle"]]
     namen = re.findall(r"^def (test_\w+)", Path(__file__).read_text(encoding="utf-8"), re.M)
     gruppen[-1] += [n for n in namen if not any(n in g for g in gruppen)]      # neue Tests laufen auch ohne Eintrag
 
@@ -51,6 +53,7 @@ os.environ["HOME"] = os.environ["USERPROFILE"] = str(ORDNER / "heim")
 (ORDNER / "heim").mkdir()
 
 from laden import LeereQuelle, lade_erp, lade_ocel, lade_traces  # noqa: E402  (laden schaltet die Telemetrie vor dem dlt-Import ab)
+from lauf import lauf  # noqa: E402
 from pruefen import QuoteUeberschritten, Unvollstaendig, pruefe  # noqa: E402
 
 import duckdb  # noqa: E402
@@ -411,6 +414,114 @@ def test_pipeline_ordner_waechst_nicht():
     assert lies(ziel, "SELECT COUNT(*) FROM roh.erp_rechnungen WHERE nr = 'RE-2026-0001'") == [(2,)]
     aendern(db, "ALTER TABLE rechnungen ADD COLUMN waehrung TEXT")
     bricht_ab(db, ziel, "waehrung")
+
+
+PRODUKTE = {"rechnung_verlauf": {"erp", "mail"}, "agent_tag": {"trace"}, "eval_kandidaten": {"trace"}}
+
+
+def produkte(ziel: Path) -> dict[str, list[tuple]]:
+    """Inhalt von geprueft und produkt ohne lauf_id (laeufe ist das Protokoll, kein Produkt)."""
+    tabellen = lies(ziel, "SELECT schema_name, table_name FROM duckdb_tables() WHERE schema_name IN ('geprueft', "
+                          "'produkt') AND table_name <> 'laeufe' ORDER BY ALL")
+    return {f"{sch}.{t}": lies(ziel, f"SELECT COLUMNS(lambda c: c <> 'lauf_id') FROM {sch}.{t} ORDER BY ALL")
+            for sch, t in tabellen}
+
+
+def kommando(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, str(HIER / "lauf.py"), *args], capture_output=True, text=True,
+                          encoding="utf-8", errors="replace")
+
+
+def test_produkte():
+    db, ziel = neu("produkte")
+
+    def s(i: int, trace: str, ms: int, status: str = "OK", **mehr) -> str:
+        return json.dumps(span(i, **mehr) | {"trace_id": trace, "status": status,
+                                              "end": f"2026-03-02T10:00:{ms // 1000:02d}.{ms % 1000:03d}+00:00"})
+
+    ordner = spurordner(
+        "produkte",
+        s(1, "t1", 1000, **{"cost.usd": 0.25, "run.kind": "betrieb", "case.id": "RE-2026-0001"}),
+        s(2, "t1", 3000, "ERROR", **{"cost.usd": 0.5, "error.type": "Timeout", "gen_ai.tool.name": "suche"}),
+        s(3, "t2", 1000, **{"cost.usd": 0.125, "run.kind": "betrieb"}),
+        s(4, "t3", 2000, **{"gen_ai.agent.name": "ohnekosten"}))
+    ocel = mails()
+    aendern(db, "UPDATE rechnungen SET kreditor = '99999' WHERE nr = 'RE-2026-0002'")
+    erg = lauf(db, ocel, [ordner], ziel)
+    assert erg["status"] == "ok" and erg["defekte_zeilen"] == 0 and erg["verstoesse"]["kreditor"] == 1, erg
+    assert lies(ziel, "SELECT COUNT(*) FROM geprueft.events WHERE case_id = 'RE-2026-0002'")[0][0]     # Events da,
+    assert lies(ziel, "SELECT COUNT(*) FROM produkt.rechnung_verlauf WHERE rechnung = 'RE-2026-0002'") == [(0,)]
+    assert erg["zeilen"]["erp_rechnungen"] == 120 and erg["zeilen"]["spans"] == 4, erg
+
+    verlauf = lies(ziel, "SELECT zeit, aktivitaet, quelle FROM produkt.rechnung_verlauf WHERE rechnung = 'RE-2026-0001'")
+    with closing(sqlite3.connect(db)) as con:
+        erp_events = con.execute("SELECT activity, ts FROM events WHERE case_id = 'RE-2026-0001'").fetchall()
+    soll = sorted([(datetime.fromisoformat(ts).replace(tzinfo=UTC), a, "erp") for a, ts in erp_events]
+                  + [(datetime.fromisoformat(e["time"]), e["type"], "mail") for e in ocel["events"]])
+    assert erp_events and sorted(verlauf) == soll, (verlauf, soll)
+    zeiten = lies(ziel, "SELECT zeit FROM produkt.rechnung_verlauf WHERE rechnung = 'RE-2026-0001'")
+    assert zeiten == sorted(zeiten), zeiten                          # ohne ORDER BY: in Zeitfolge abgelegt
+
+    tage = lies(ziel, "SELECT agent, CAST(tag AS VARCHAR), run_kind, laeufe, kosten_usd, fehler, p95_ms "
+                      "FROM produkt.agent_tag ORDER BY ALL")
+    assert tage == [("ohnekosten", "2026-03-02", "unbekannt", 1, None, 0, 2000),
+                    ("pruefer", "2026-03-02", "betrieb", 2, 0.875, 1, 2900)], tage      # p95 aus 1000 und 3000
+    assert lies(ziel, "SELECT SUM(kosten_usd) FROM produkt.agent_tag") == lies(ziel, "SELECT SUM(cost_usd) FROM roh.spans")
+    kandidaten = lies(ziel, "SELECT trace_id, agent, run_kind, case_id, fehler_spans, fehler_typen, tools "
+                            "FROM produkt.eval_kandidaten")
+    assert kandidaten == [("t1", "pruefer", "betrieb", "RE-2026-0001", 1, ["Timeout"], ["suche"])], kandidaten
+
+    for tabelle, quellen in PRODUKTE.items():
+        werte = lies(ziel, f"SELECT DISTINCT quelle, lauf_id FROM produkt.{tabelle}")
+        assert {w[0] for w in werte} == quellen and {w[1] for w in werte} == {erg["lauf_id"]}, (tabelle, werte)
+        inhalt = str(lies(ziel, f"SELECT * FROM produkt.{tabelle}"))
+        assert not re.search(r"\bP-[0-9a-f]{10}|Bearbeiter|GEHEIM", inhalt), tabelle
+    [(status, zeilen_, version)] = lies(ziel, "SELECT status, zeilen, code_version FROM produkt.laeufe")
+    assert status == "ok" and json.loads(zeilen_) == erg["zeilen"] and re.fullmatch(r"[0-9a-f]{40}", version)
+
+    # Schemata löschen, über die Kommandozeile neu bauen: gleicher Inhalt
+    vorher = produkte(ziel)
+    with duckdb.connect(str(ziel)) as con:
+        con.execute("DROP SCHEMA geprueft CASCADE; DROP SCHEMA produkt CASCADE")
+    (datei := db.with_name("ocel.json")).write_text(json.dumps(ocel), encoding="utf-8")
+    argumente = ["--erp", str(db), "--ocel", str(datei), "--traces", str(ordner), "--ziel", str(ziel)]
+    cli = kommando(*argumente)
+    assert cli.returncode == 0, cli.stderr
+    assert produkte(ziel) == vorher
+
+    def stand():
+        return produkte(ziel), lies(ziel, "SELECT DISTINCT lauf_id FROM produkt.rechnung_verlauf")
+
+    def fehlschlaege():
+        return lies(ziel, "SELECT COUNT(*) FROM produkt.laeufe WHERE status = 'fehler' AND ende IS NOT NULL")[0][0]
+
+    # Fehler mitten im Aufbau (geprueft und rechnung_verlauf sind schon neu): alles zurück
+    with duckdb.connect(str(ziel)) as con:
+        con.execute("DROP TABLE produkt.agent_tag; CREATE VIEW produkt.agent_tag AS SELECT 1 AS x")
+    vorher = stand()
+    aendern(db, "UPDATE kreditoren SET name = 'Neu GmbH' WHERE nr = '70001'; "
+                "DELETE FROM events WHERE case_id = 'RE-2026-0001'")
+    try:
+        lauf(db, ocel, [ordner], ziel)
+    except duckdb.Error as fehler:
+        assert "agent_tag" in str(fehler), fehler
+    else:
+        raise AssertionError("Aufbaufehler verschluckt")
+    assert stand() == vorher and fehlschlaege() == 1
+
+    # Fehler beim Laden, über die Kommandozeile: Exit 1 ohne Traceback
+    aendern(db, "ALTER TABLE rechnungen ADD COLUMN waehrung TEXT")
+    cli = kommando(*argumente)
+    assert cli.returncode == 1 and "waehrung" in cli.stderr and "Traceback" not in cli.stderr, cli.stderr
+    assert stand() == vorher and fehlschlaege() == 2
+
+    cli = kommando("--frische", "--ziel", str(ziel))
+    assert cli.returncode == 0, cli.stderr
+    with duckdb.connect(str(ziel)) as con:                       # Fehlläufe danach zählen nicht als frisch
+        con.execute("UPDATE produkt.laeufe SET ende = ende - INTERVAL 25 HOUR WHERE status = 'ok'")
+    assert kommando("--frische", "--ziel", str(ziel)).returncode == 1
+    assert kommando("--frische", "--ziel", str(ziel.with_name("fehlt.duckdb"))).returncode == 1
+    assert not ziel.with_name("fehlt.duckdb").exists()
 
 
 if __name__ == "__main__":
